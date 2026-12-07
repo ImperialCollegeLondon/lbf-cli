@@ -164,12 +164,54 @@ func rootTerm(name string) bool {
 	return flag || set || strings.HasPrefix(name, "@")
 }
 
-// The properties a profile declares, each with the schemas it gives it: every name it gives at the crate's root that lbf does not write there.
-func declared(raw []byte) map[string][]any {
+// The properties a profile declares, each with what the profile says of it: every name it gives at the crate's root that lbf does not write there.
+func declared(raw []byte) map[string]map[string]any {
 	var doc any
 	_ = json.Unmarshal(raw, &doc)
-	out := map[string][]any{}
-	declare(doc, doc, out, nil)
+	named := map[string][]any{}
+	declare(doc, doc, named, nil)
+	out := map[string]map[string]any{}
+	for name, schemas := range named {
+		out[name] = merged(doc, schemas, nil)
+	}
+	return out
+}
+
+// Several schemas for one value as one: each keyword as the first to give it has it, among the schemas, their allOf and what they refer to within the profile.
+func merged(doc any, schemas []any, followed []string) map[string]any {
+	out := map[string]any{}
+	parts := map[string][]any{}
+	var read func(schema any)
+	read = func(schema any) {
+		s, _ := schema.(map[string]any)
+		for key, v := range s {
+			if _, have := out[key]; !have {
+				out[key] = v
+			}
+		}
+		fields, _ := s["properties"].(map[string]any)
+		for name, sub := range fields {
+			parts[name] = append(parts[name], sub)
+		}
+		subs, _ := s["allOf"].([]any)
+		for _, sub := range subs {
+			read(sub)
+		}
+		if ref, _ := s["$ref"].(string); strings.HasPrefix(ref, "#/") && !slices.Contains(followed, ref) {
+			followed = append(followed, ref)
+			read(atPointer(doc, ref[1:]))
+		}
+	}
+	for _, schema := range schemas {
+		read(schema)
+	}
+	if len(parts) > 0 {
+		fields := map[string]any{}
+		for name, subs := range parts {
+			fields[name] = merged(doc, subs, slices.Clone(followed))
+		}
+		out["properties"] = fields
+	}
 	return out
 }
 
@@ -392,7 +434,7 @@ func (p *profile) crateProblems(e *jsonschema.ValidationError, pr *message.Print
 				out = append(out, "  missing "+rootFlags[name]+hint)
 			case len(loc) == 0 && lbfSets[name] != "":
 				out = append(out, fmt.Sprintf("  missing %s: %s%s", name, lbfSets[name], hint))
-			case len(loc) == 0 && !rootTerm(name):
+			case len(loc) == 0 && !rootTerm(name), slices.Equal(loc, []string{"additionalProperty"}):
 				out = append(out, "  missing --property "+name+"=..."+hint)
 			default:
 				out = append(out, fmt.Sprintf("  %s: missing %s%s", where(loc), name, hint))
@@ -570,12 +612,8 @@ func (p *profile) propertyKinds() map[string]propertyKind {
 		return kinds
 	}
 	for _, r := range p.rules {
-		for name, schemas := range declared(r.raw) {
-			var kind propertyKind
-			for _, schema := range schemas {
-				kind = kind.over(kindOf(schema))
-			}
-			kinds[name] = kind.over(kinds[name])
+		for name, schema := range declared(r.raw) {
+			kinds[name] = kindOf(schema).over(kinds[name])
 		}
 	}
 	return kinds
@@ -587,20 +625,16 @@ func (k propertyKind) over(base propertyKind) propertyKind {
 }
 
 // A schema with a value of its own describes a quantity, schema.org's QuantitativeValue, whose unit is what the schema fixes unitCode and unitText to.
-func kindOf(s any) propertyKind {
-	m, _ := s.(map[string]any)
+func kindOf(schema map[string]any) propertyKind {
 	var k propertyKind
-	k.typ, _ = m["type"].(string)
-	k.title, _ = m["title"].(string)
-	k.description, _ = m["description"].(string)
-	parts, _ := m["properties"].(map[string]any)
+	k.typ, _ = schema["type"].(string)
+	k.title, _ = schema["title"].(string)
+	k.description, _ = schema["description"].(string)
+	parts, _ := schema["properties"].(map[string]any)
 	if value, ok := parts["value"].(map[string]any); ok {
-		k.quantity, k.typ = true, kindOf(value).typ
+		k.quantity = true
+		k.typ, _ = value["type"].(string)
 		k.unitCode, k.unitText = constText(parts["unitCode"]), constText(parts["unitText"])
-	}
-	subs, _ := m["allOf"].([]any)
-	for _, sub := range subs {
-		k = kindOf(sub).over(k)
 	}
 	return k
 }
@@ -693,14 +727,10 @@ func checkProfile(dir string) (*profile, []string, error) {
 	inherited := (&profile{rules: prof.rules[:len(prof.rules)-1]}).propertyKinds()
 	fields := declared(target.raw)
 	for _, name := range slices.Sorted(maps.Keys(fields)) {
-		schemas := slices.DeleteFunc(fields[name], func(schema any) bool { return schema == nil })
-		if _, described := inherited[name]; described && len(schemas) == 0 {
+		if _, described := inherited[name]; described {
 			continue
 		}
-		var field map[string]any
-		if len(schemas) > 0 {
-			field, _ = schemas[0].(map[string]any)
-		}
+		field := fields[name]
 		parts, _ := field["properties"].(map[string]any)
 		value, at := field, "#/properties/"+name
 		if v, ok := parts["value"].(map[string]any); ok {

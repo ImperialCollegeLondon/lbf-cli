@@ -42,8 +42,11 @@ const roughProfile = `{
     "a": {"title": "A", "description": "a", "examples": ["x"]},
     "b": {"type": "string", "default": "x", "minLength": 3, "examples": ["xy"]},
     "c": {"title": "C", "description": "c", "properties": {"value": {"type": "number", "examples": [1]}, "unitCode": {"const": "nm"}}},
-    "d": {"type": "object", "title": "D", "description": "d", "examples": [{}]}
-  }
+    "d": {"type": "object", "title": "D", "description": "d", "examples": [{}]},
+    "f": {"$ref": "#/$defs/count"}
+  },
+  "allOf": [{"properties": {"f": {"title": "F", "description": "f", "examples": [2]}}}],
+  "$defs": {"count": {"type": "integer"}}
 }`
 
 func plateRead(t *testing.T) string {
@@ -143,7 +146,7 @@ func TestTypedPropertiesCarryTheirUnits(t *testing.T) {
 
 func TestDeclaredFollowsRefsWithinTheProfileOnce(t *testing.T) {
 	got := declared([]byte(`{"allOf": [{"$ref": "#/$defs/a"}], "$defs": {"a": {"required": ["plate_id"], "$ref": "#/$defs/b"}, "b": {"properties": {"well": {"type": "string"}}, "$ref": "#/$defs/a"}}}`))
-	if len(got) != 2 || got["plate_id"] == nil || len(got["well"]) != 1 {
+	if len(got) != 2 || got["plate_id"] == nil || got["well"]["type"] != "string" {
 		t.Fatalf("declared %v", got)
 	}
 }
@@ -270,10 +273,22 @@ func TestProfilesCheck(t *testing.T) {
 		t.Fatalf("a ready profile: %v", problems)
 	}
 
+	child := filepath.Join(filepath.Dir(filepath.Dir(plateRead(t))), "plate-read-strict", "0.1.0")
+	writeFile(t, filepath.Join(child, "profile.json"), `{"$id": "https://example.org/profiles/plate-read-strict/0.1.0", "$ref": "https://example.org/profiles/plate-read/0.1.0",
+  "required": ["lidded"], "properties": {"plate_id": {"maxLength": 6}}}`)
+	_, problems, err = checkProfile(child)
+	must(t, err)
+	if len(problems) > 0 {
+		t.Fatalf("a profile refining what it builds on: %v", problems)
+	}
+
 	dir := filepath.Join(t.TempDir(), "profiles", "rough", "0.1.0")
 	writeFile(t, filepath.Join(dir, "profile.json"), roughProfile)
 	_, problems, err = checkProfile(dir)
 	must(t, err)
+	if slices.ContainsFunc(problems, func(p string) bool { return strings.HasPrefix(p, "property f") }) {
+		t.Errorf("a property described across schemas is reported:\n%s", strings.Join(problems, "\n"))
+	}
 	for _, want := range []string{
 		"/: titel is not a JSON Schema keyword, so nothing checks it; did you mean title?",
 		`property a has no type; give "string", "integer", "number" or "boolean", or a list of choices`,

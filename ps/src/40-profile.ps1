@@ -302,12 +302,55 @@ function Test-LbfRootTerm {
     return (Get-LbfRootFlag $Name).Length -ne 0 -or (Test-LbfLbfSets $Name) -or $Name.StartsWith('@', [StringComparison]::Ordinal)
 }
 
-# Go's declared: the properties a profile declares, each with the list of schemas it gives it.
+# Go's declared: the properties a profile declares, each with what the profile says of it.
 function Get-LbfDeclared {
     param($Doc)
+    $named = New-LbfOrdered
+    Add-LbfDeclared $Doc $Doc $named @()
     $out = New-LbfOrdered
-    Add-LbfDeclared $Doc $Doc $out @()
+    foreach ($name in @($named.Keys)) { $out[$name] = Get-LbfMergedSchema $Doc $named[$name] @() }
     return , $out
+}
+
+# Go's merged: several schemas for one value as one, each keyword as the first to give it has it, among the schemas, their allOf and what they refer to within the profile.
+function Get-LbfMergedSchema {
+    param($Doc, $Schemas, [string[]]$Followed)
+    $state = @{ Out = (New-LbfOrdered); Parts = (New-LbfOrdered); Followed = (New-Object System.Collections.Generic.List[string]) }
+    foreach ($ref in $Followed) { $state.Followed.Add($ref) }
+    foreach ($schema in $Schemas) { Read-LbfMergedSchema $Doc $schema $state }
+    if ($state.Parts.Count -gt 0) {
+        $fields = New-LbfOrdered
+        foreach ($name in @($state.Parts.Keys)) { $fields[$name] = Get-LbfMergedSchema $Doc $state.Parts[$name] $state.Followed.ToArray() }
+        $state.Out['properties'] = $fields
+    }
+    return , $state.Out
+}
+
+function Read-LbfMergedSchema {
+    param($Doc, $Schema, [hashtable]$State)
+    if ((Get-LbfJsonTypeName $Schema) -ne 'object') { return }
+    foreach ($key in @($Schema.Keys)) {
+        if (-not $State.Out.Contains([string]$key)) { $State.Out[[string]$key] = $Schema[$key] }
+    }
+    $fields = Get-LbfObjectAt $Schema 'properties'
+    if ($null -ne $fields) {
+        foreach ($name in @($fields.Keys)) {
+            if (-not $State.Parts.Contains([string]$name)) { $State.Parts[[string]$name] = New-Object System.Collections.Generic.List[object] }
+            $State.Parts[[string]$name].Add($fields[$name])
+        }
+    }
+    if ($Schema.Contains('allOf') -and (Get-LbfJsonTypeName $Schema['allOf']) -eq 'array') {
+        foreach ($sub in $Schema['allOf']) { Read-LbfMergedSchema $Doc $sub $State }
+    }
+    if ($Schema.Contains('$ref') -and $Schema['$ref'] -is [string]) {
+        $ref = $Schema['$ref']
+        if ($ref.StartsWith('#/', [StringComparison]::Ordinal) -and -not $State.Followed.Contains($ref)) {
+            $State.Followed.Add($ref)
+            $target = $null
+            try { $target = Get-LbfJsonAtPointer $Doc $ref.Substring(1) $ref } catch { $target = $null }
+            Read-LbfMergedSchema $Doc $target $State
+        }
+    }
 }
 
 # Go's declare: what a schema names of the object it checks: itself, then each subschema that checks the same object, then what it refers to within the profile.
@@ -582,7 +625,7 @@ function Add-LbfCrateProblems {
                 $Out.Add("  missing $flag$hint")
             } elseif ($loc.Length -eq 0 -and (Get-LbfLbfSetsReason $name).Length -ne 0) {
                 $Out.Add("  missing ${name}: $(Get-LbfLbfSetsReason $name)$hint")
-            } elseif ($loc.Length -eq 0 -and -not (Test-LbfRootTerm $name)) {
+            } elseif (($loc.Length -eq 0 -and -not (Test-LbfRootTerm $name)) -or ($loc.Length -eq 1 -and (Test-LbfSame $loc[0] 'additionalProperty'))) {
                 $Out.Add("  missing --property $name=...$hint")
             } else {
                 $Out.Add("  $(Get-LbfWhere $loc): missing $name$hint")
@@ -708,11 +751,9 @@ function Get-LbfPropertyKinds {
     foreach ($r in $Profile.Rules) {
         $declared = Get-LbfDeclared $r.Doc
         foreach ($name in @($declared.Keys)) {
-            $kind = Get-LbfKindOf $null
-            foreach ($schema in $declared[$name]) { $kind = Get-LbfKindOver $kind (Get-LbfKindOf $schema) }
             $have = $null
             if (-not $kinds.TryGetValue($name, [ref]$have)) { $have = Get-LbfKindOf $null }
-            $kinds[$name] = Get-LbfKindOver $kind $have
+            $kinds[$name] = Get-LbfKindOver (Get-LbfKindOf $declared[$name]) $have
         }
     }
     return , $kinds
@@ -742,12 +783,10 @@ function Get-LbfKindOf {
     $value = Get-LbfObjectAt $parts 'value'
     if ($null -ne $value) {
         $k.Quantity = $true
-        $k.Type = (Get-LbfKindOf $value).Type
+        $k.Type = ''
+        if ($value.Contains('type') -and $value['type'] -is [string]) { $k.Type = $value['type'] }
         $k.UnitCode = Get-LbfConstText $parts 'unitCode'
         $k.UnitText = Get-LbfConstText $parts 'unitText'
-    }
-    if ($S.Contains('allOf') -and (Get-LbfJsonTypeName $S['allOf']) -eq 'array') {
-        foreach ($sub in $S['allOf']) { $k = Get-LbfKindOver (Get-LbfKindOf $sub) $k }
     }
     return $k
 }
@@ -835,12 +874,8 @@ function Invoke-LbfProfileCheck {
     $inherited = Get-LbfPropertyKinds @{ Rules = $prof.Rules.GetRange(0, $prof.Rules.Count - 1) }
     $fields = Get-LbfDeclared $doc
     foreach ($name in (Get-LbfSortedUtf8 @($fields.Keys | ForEach-Object { [string]$_ }))) {
-        $schemas = New-Object System.Collections.Generic.List[object]
-        foreach ($schema in $fields[$name]) { if ($null -ne $schema) { $schemas.Add($schema) } }
-        if ($inherited.ContainsKey($name) -and $schemas.Count -eq 0) { continue }
-        $field = $null
-        if ($schemas.Count -gt 0 -and (Get-LbfJsonTypeName $schemas[0]) -eq 'object') { $field = $schemas[0] }
-        if ($null -eq $field) { $field = New-LbfOrdered }
+        if ($inherited.ContainsKey($name)) { continue }
+        $field = $fields[$name]
         $parts = Get-LbfObjectAt $field 'properties'
         $value = $field
         $at = '#/properties/' + $name
