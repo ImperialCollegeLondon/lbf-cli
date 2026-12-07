@@ -9,42 +9,48 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ImperialCollegeLondon/lbf-cli/profiles"
 )
 
 const plateReadProfile = `{
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.org/profiles/plate-read/0.1.0",
-  "$ref": "https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.7.0",
+  "$ref": "https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.8.0",
   "title": "Plate read",
+  "required": ["plate_id"],
   "properties": {
-    "hasPart": {"description": "The reader's export, saved as readings.csv", "contains": {"properties": {"@id": {"pattern": "(^|/)readings\\.csv$"}}}}
-  },
-  "$defs": {
-    "properties": {
-      "type": "object",
-      "required": ["plate_id"],
-      "additionalProperties": false,
+    "hasPart": {"description": "The reader's export, saved as readings.csv", "contains": {"properties": {"@id": {"pattern": "(^|/)readings\\.csv$"}}}},
+    "additionalProperty": {"description": "Only lbf's own, so every property is one this profile declares", "additionalProperties": false,
+      "properties": {"subscription_name": true, "subscription_id": true, "source_path": true}},
+    "plate_id": {"type": "string", "title": "Plate barcode", "description": "On the side of the plate", "examples": ["P-0001"], "pattern": "^P-[0-9]{4}$"},
+    "wavelength_nm": {"title": "Wavelength", "description": "In nanometres",
       "properties": {
-        "plate_id": {"type": "string", "title": "Plate barcode", "description": "On the side of the plate", "examples": ["P-0001"], "pattern": "^P-[0-9]{4}$"},
-        "wavelength_nm": {"type": "integer", "title": "Wavelength", "description": "In nanometres", "examples": [450], "minimum": 200, "maximum": 1000,
-          "x-unitCode": "http://qudt.org/vocab/unit/NanoM", "x-unitText": "nm"},
-        "lidded": {"type": "boolean", "title": "Lidded", "description": "Whether the plate was read with its lid on", "examples": [true]}
-      }
-    }
+        "value": {"type": "integer", "examples": [450], "minimum": 200, "maximum": 1000},
+        "unitCode": {"const": "http://qudt.org/vocab/unit/NanoM"}, "unitText": {"const": "nm"}
+      }},
+    "lidded": {"type": "boolean", "title": "Lidded", "description": "Whether the plate was read with its lid on", "examples": [true]}
   }
 }`
 
 const roughProfile = `{
   "$id": "https://example.org/profiles/rough/0.1.0",
-  "$ref": "https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.7.0",
+  "$ref": "https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.8.0",
   "titel": "Rough",
-  "properties": {"additionalProperty": {"$ref": "#/$defs/properties"}},
-  "$defs": {"properties": {"required": ["a", "b"], "properties": {
+  "required": ["a", "b", "e"],
+  "properties": {
     "a": {"title": "A", "description": "a", "examples": ["x"]},
-    "b": {"type": "string", "default": "x", "minLength": 3, "examples": ["xy"], "x-unitText": "nm"},
-    "c": {"type": "number", "title": "C", "description": "c", "examples": [1], "x-unitCode": "nm", "x-unitText": "nm"},
-    "d": {"type": "object", "title": "D", "description": "d", "examples": [{}]}
-  }}}
+    "b": {"type": "string", "default": "x", "minLength": 3, "examples": ["xy"]},
+    "c": {"title": "C", "description": "c", "properties": {"value": {"type": "number", "examples": [1]}, "unitCode": {"const": "nm"}}},
+    "d": {"type": "object", "title": "D", "description": "d", "examples": [{}]},
+    "f": {"$ref": "#/$defs/count"},
+    "g": {"$ref": "#/$defs/length"},
+    "h": {"$ref": "#/$defs/strict"}
+  },
+  "allOf": [{"properties": {"f": {"title": "F", "description": "f", "examples": [2]}}}],
+  "$defs": {"count": {"type": "integer"}, "length": {"title": "G", "description": "g", "properties": {"value": {"type": "integer", "minimum": 200, "examples": [5]}}},
+    "strict": {"title": "H", "description": "h", "required": ["@type", "value"], "additionalProperties": false,
+      "properties": {"@id": true, "@type": {"const": "QuantitativeValue"}, "value": {"type": "integer", "examples": [450]}}}}
 }`
 
 func plateRead(t *testing.T) string {
@@ -69,7 +75,7 @@ func crateGraph(t *testing.T, raw []byte) map[string]map[string]any {
 	return byID
 }
 
-func TestPropertiesAreCheckedAsTheRecordGiven(t *testing.T) {
+func TestDeclaredPropertiesAreCheckedInTheCrate(t *testing.T) {
 	data := dataset(t, map[string]string{"readings.csv": "a,b"})
 	tgt := target{User: "u@example.org"}
 	for name, c := range map[string]struct {
@@ -113,14 +119,25 @@ func TestTypedPropertiesCarryTheirUnits(t *testing.T) {
 	raw, err := pub.crate(target{User: "u@example.org"})
 	must(t, err)
 	g := crateGraph(t, raw)
-	if pv := g["#wavelength_nm"]; pv["value"] != float64(450) || pv["unitCode"] != "http://qudt.org/vocab/unit/NanoM" || pv["unitText"] != "nm" {
-		t.Errorf("wavelength_nm: %v", pv)
+	root := g["./"]
+	if q := g[refID(root["wavelength_nm"])]; q["@type"] != "QuantitativeValue" || q["value"] != float64(450) || q["unitCode"] != "http://qudt.org/vocab/unit/NanoM" || q["unitText"] != "nm" {
+		t.Errorf("wavelength_nm: %v", q)
 	}
-	if pv := g["#lidded"]; pv["value"] != false || pv["unitCode"] != nil {
-		t.Errorf("lidded: %v", pv)
+	if root["lidded"] != false || root["plate_id"] != "P-0001" {
+		t.Errorf("lidded %v, plate_id %v", root["lidded"], root["plate_id"])
 	}
-	if pv := g["#plate_id"]; pv["value"] != "P-0001" {
-		t.Errorf("plate_id: %v", pv)
+	if term := g[propertyTerms+"plate_id"]; term["@type"] != "rdf:Property" || term["name"] != "Plate barcode" || term["description"] != "On the side of the plate" {
+		t.Errorf("plate_id's term: %v", term)
+	}
+	var doc struct {
+		Context []any `json:"@context"`
+	}
+	must(t, json.Unmarshal(raw, &doc))
+	if local, _ := doc.Context[1].(map[string]any); doc.Context[0] != roCrateContext || local["plate_id"] != propertyTerms+"plate_id" || len(local) != 3 {
+		t.Errorf("context %v", doc.Context)
+	}
+	if len(asList(root["additionalProperty"])) != 3 {
+		t.Errorf("a declared property is also an additionalProperty: %v", root["additionalProperty"])
 	}
 	c, err := readCrate(raw)
 	must(t, err)
@@ -128,6 +145,23 @@ func TestTypedPropertiesCarryTheirUnits(t *testing.T) {
 	must(t, err)
 	if stated.Properties["wavelength_nm"] != "450" || stated.Properties["lidded"] != "false" {
 		t.Errorf("read back as %v", stated.Properties)
+	}
+}
+
+func TestDeclaredFollowsRefsWithinTheProfileOnce(t *testing.T) {
+	got := declared([]byte(`{"allOf": [{"$ref": "#/$defs/a"}], "$defs": {"a": {"required": ["plate_id"], "$ref": "#/$defs/b"}, "b": {"properties": {"well": {"type": "string"}}, "$ref": "#/$defs/a"}}}`))
+	if len(got) != 2 || got["plate_id"] == nil || got["well"]["type"] != "string" {
+		t.Fatalf("declared %v", got)
+	}
+}
+
+func TestBronzeFrameReadsPropertyTerms(t *testing.T) {
+	var frame struct {
+		Context []any `json:"@context"`
+	}
+	must(t, json.Unmarshal(profiles.BronzeFrame, &frame))
+	if local, _ := frame.Context[1].(map[string]any); local["@vocab"] != propertyTerms {
+		t.Fatalf("frame.json's @vocab is %v, but crates define properties under %s", local["@vocab"], propertyTerms)
 	}
 }
 
@@ -141,7 +175,7 @@ func TestDatasetKeepsEachSchemaItMet(t *testing.T) {
 	for _, p := range asList(g["./"]["hasPart"]) {
 		parts = append(parts, refID(p))
 	}
-	want := []string{"run1/readings.csv", "ro-crate-profiles/bronze/0.7.0/profile.json", "ro-crate-profiles/plate-read/0.1.0/profile.json"}
+	want := []string{"run1/readings.csv", "ro-crate-profiles/bronze/0.8.0/profile.json", "ro-crate-profiles/plate-read/0.1.0/profile.json"}
 	if !slices.Equal(parts, want) {
 		t.Fatalf("hasPart %v", parts)
 	}
@@ -231,7 +265,7 @@ func TestAProfileOnAnotherBronzeSaysWhatToChange(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "silver", "0.1.0")
 	writeFile(t, filepath.Join(dir, "profile.json"), `{"$id": "https://example.org/profiles/silver/0.1.0", "$ref": "https://github.com/ImperialCollegeLondon/lbf-data-tools/tree/main/profiles/bronze/0.4.0"}`)
 	_, err := loadProfile(dir)
-	if err == nil || !strings.Contains(err.Error(), "builds on bronze 0.4.0, but this lbf checks bronze 0.7.0") || !strings.Contains(err.Error(), "whose $ref is "+bronzeProfileID(t)) {
+	if err == nil || !strings.Contains(err.Error(), "builds on bronze 0.4.0, but this lbf checks bronze 0.8.0") || !strings.Contains(err.Error(), "whose $ref is "+bronzeProfileID(t)) {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -243,19 +277,32 @@ func TestProfilesCheck(t *testing.T) {
 		t.Fatalf("a ready profile: %v", problems)
 	}
 
+	child := filepath.Join(filepath.Dir(filepath.Dir(plateRead(t))), "plate-read-strict", "0.1.0")
+	writeFile(t, filepath.Join(child, "profile.json"), `{"$id": "https://example.org/profiles/plate-read-strict/0.1.0", "$ref": "https://example.org/profiles/plate-read/0.1.0",
+  "required": ["lidded"], "properties": {"plate_id": {"maxLength": 6}}}`)
+	_, problems, err = checkProfile(child)
+	must(t, err)
+	if len(problems) > 0 {
+		t.Fatalf("a profile refining what it builds on: %v", problems)
+	}
+
 	dir := filepath.Join(t.TempDir(), "profiles", "rough", "0.1.0")
 	writeFile(t, filepath.Join(dir, "profile.json"), roughProfile)
 	_, problems, err = checkProfile(dir)
 	must(t, err)
+	if slices.ContainsFunc(problems, func(p string) bool { return strings.HasPrefix(p, "property f") || strings.HasPrefix(p, "property h") }) {
+		t.Errorf("a property described across schemas is reported:\n%s", strings.Join(problems, "\n"))
+	}
 	for _, want := range []string{
 		"/: titel is not a JSON Schema keyword, so nothing checks it; did you mean title?",
-		"/properties/additionalProperty: the crate's additionalProperty holds schema.org PropertyValues",
 		`property a has no type; give "string", "integer", "number" or "boolean", or a list of choices`,
 		"property b has no title, which a form shows as its label",
 		"property b is required, so a default would answer for whoever publishes; leave it out",
 		"property b: example xy does not meet the property's own rules",
-		"property b gives only one of x-unitCode and x-unitText",
-		"property c has x-unitCode nm, but it must be a unit's URL",
+		"property c gives only one of unitCode and unitText",
+		"property c has unitCode nm, but it must be a unit's URL",
+		"property e has no type",
+		"property g: example 5 does not meet the property's own rules",
 		"property d has type object, but a property's value is text, a number or true/false",
 	} {
 		if !slices.Contains(problems, want) && !slices.ContainsFunc(problems, func(p string) bool { return strings.HasPrefix(p, want) }) {

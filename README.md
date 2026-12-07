@@ -67,7 +67,7 @@ lbf publish results/ --container silver \
     --profile profiles/minimal-silver/0.1.0
 ```
 
-A profile is JSON Schema over the RO-Crate itself and the properties given, and
+A profile is JSON Schema over the RO-Crate itself, properties included, and
 the dataset keeps each schema it met; `lbf profiles check <dir>` checks one before
 anyone publishes against it. `--dry-run` validates and prints the crate without
 signing in. A publish that fails partway is finished by running it again with `--id`.
@@ -75,6 +75,7 @@ signing in. A publish that fails partway is finished by running it again with `-
 ## Documentation
 
 - [Publishing and fetching](docs/publishing.md): sign-in, provenance, profiles, JSON output, browsing, and resuming a publish.
+- [Properties](docs/properties.md): where the properties profiles declare are defined.
 - [Integrity](docs/integrity.md): what publish refuses and what fetch verifies.
 - [Design decisions](docs/design-decisions.md): why the crate and the Windows script are as they are.
 - [Installing, updating and uninstalling](docs/install.md)

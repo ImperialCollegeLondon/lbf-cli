@@ -51,7 +51,7 @@ function Test-LbfPublication {
     param([Parameter(Mandatory)][hashtable]$Publication, [Parameter(Mandatory)][hashtable]$Target)
     $published = [DateTime]::UtcNow
     $view = Get-LbfFramedRoot $Publication $Target $published
-    Assert-LbfProfile $Publication.Profile $view (Get-LbfProfileRecord $Publication.Profile $Publication.Provenance.Properties)
+    Assert-LbfProfile $Publication.Profile $view
     Write-LbfLog "[profile] meets $([string]::Join(', ', (Get-LbfProfileIds $Publication.Profile).ToArray()))`n"
     return $published
 }
@@ -130,10 +130,12 @@ function Get-LbfParentId {
     return '#source-' + $Id
 }
 
-# lbf's own properties, then the publisher's by name.
+# Go's publication.properties: lbf's own properties and those no profile declares, as PropertyValues; one a profile declares is a term of the root, with the entities that define the term and hold a quantity.
 function Get-LbfCrateProperties {
     param([hashtable]$Publication, [hashtable]$Target)
     $list = New-Object System.Collections.Generic.List[object]
+    $terms = New-LbfMap
+    $described = New-Object System.Collections.Generic.List[object]
     $pv = {
         param($name, $value)
         $e = New-LbfMap
@@ -156,14 +158,29 @@ function Get-LbfCrateProperties {
         $kinds = Get-LbfPropertyKinds $Publication.Profile
         foreach ($k in $keys) {
             $kind = $null
-            [void]$kinds.TryGetValue($k, [ref]$kind)
-            $e = & $pv $k (ConvertTo-LbfTypedValue $kind $props[$k])
-            if ($null -ne $kind -and $kind.UnitCode.Length -ne 0) { $e['unitCode'] = $kind.UnitCode }
-            if ($null -ne $kind -and $kind.UnitText.Length -ne 0) { $e['unitText'] = $kind.UnitText }
-            $list.Add($e)
+            $declared = $kinds.TryGetValue($k, [ref]$kind)
+            $value = ConvertTo-LbfTypedValue $kind $props[$k]
+            if (-not $declared) { $list.Add((& $pv $k $value)); continue }
+            $terms[$k] = $value
+            if ($kind.Quantity) {
+                $q = New-LbfMap
+                $q['@id'] = '#' + (Get-LbfFileId $k)
+                $q['@type'] = 'QuantitativeValue'
+                $q['value'] = $value
+                if ($kind.UnitCode.Length -ne 0) { $q['unitCode'] = $kind.UnitCode }
+                if ($kind.UnitText.Length -ne 0) { $q['unitText'] = $kind.UnitText }
+                $terms[$k] = New-LbfRef $q['@id']
+                $described.Add($q)
+            }
+            $term = New-LbfMap
+            $term['@id'] = $script:PropertyTerms + $k
+            $term['@type'] = 'rdf:Property'
+            $term['name'] = Get-LbfOr $kind.Title $k
+            if ($kind.Description.Length -ne 0) { $term['description'] = $kind.Description }
+            $described.Add($term)
         }
     }
-    return , $list
+    return @{ Props = $list; Terms = $terms; Described = $described }
 }
 
 # The parent, the instruments and the run that made the dataset from one with them, as its publisher stated.
@@ -269,7 +286,8 @@ function New-LbfCrateGraph {
     param([Parameter(Mandatory)][hashtable]$Publication, [Parameter(Mandatory)][hashtable]$Target, [Parameter(Mandatory)][datetime]$Published)
     $p = $Publication
     $prov = $p.Provenance
-    $props = Get-LbfCrateProperties $p $Target
+    $given = Get-LbfCrateProperties $p $Target
+    $props = $given.Props
     $propRefs = New-Object System.Collections.Generic.List[object]
     foreach ($e in $props) { $propRefs.Add((New-LbfRef $e['@id'])) }
     $name = $prov.Name
@@ -297,7 +315,9 @@ function New-LbfCrateGraph {
         $root['creator'] = New-LbfRef '#uploader'
         $graph.Add((New-LbfEntity @{ '@id' = '#uploader'; '@type' = 'Person'; 'name' = $uploader }))
     }
+    foreach ($k in @($given.Terms.Keys)) { $root[$k] = $given.Terms[$k] }
     $graph.AddRange($props)
+    $graph.AddRange($given.Described)
     if (-not [string]::IsNullOrEmpty($prov.DerivedFrom)) {
         $root['isBasedOn'] = New-LbfRef (Get-LbfParentId $prov.DerivedFrom)
         $root['mentions'] = New-LbfRef '#run'
@@ -325,7 +345,13 @@ function New-LbfCrateGraph {
             }
         }
     }
-    return @{ Root = $root; Graph = $graph }
+    $context = $script:RoCrateContext
+    if ($given.Terms.Count -gt 0) {
+        $local = New-LbfMap
+        foreach ($k in @($given.Terms.Keys)) { $local[$k] = $script:PropertyTerms + $k }
+        $context = [object[]]@($script:RoCrateContext, $local)
+    }
+    return @{ Root = $root; Graph = $graph; Context = $context }
 }
 
 # The files published from the folder, as opposed to the schemas the dataset carries beside them.
@@ -348,7 +374,7 @@ function New-LbfCrateText {
     $graph.AddRange($g.Graph)
     $graph.Add($mark + '-files')
     $doc = New-LbfMap
-    $doc['@context'] = $script:RoCrateContext
+    $doc['@context'] = $g.Context
     $doc['@graph'] = $graph
     $text = ConvertTo-LbfJson $doc -Indent '    '
     $text = $text.Replace('"' + $mark + '-parts"', $rendered.Parts)

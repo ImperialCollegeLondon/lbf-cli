@@ -6,9 +6,10 @@ and record a new decision here.
 - **The crate is RO-Crate 1.3, in the RO-Crate specification's terms first and
   schema.org's next; lbf invents none.** Where schema.org has no word, the
   specification's own choice is used (`conformsTo` from Dublin Core, the
-  Profiles vocabulary for profiles). Lab-specific values are
-  `additionalProperty` `PropertyValue`s, schema.org's mechanism for properties
-  it does not name.
+  Profiles vocabulary for profiles). A lab's own property is a term the
+  crate's `@context` defines, as the specification asks of terms schema.org
+  lacks; one no profile declares is an `additionalProperty` `PropertyValue`,
+  schema.org's mechanism for properties nothing names.
 - **A parent is `isBasedOn`, and how it was made is a `CreateAction` the root
   `mentions`, conforming to Process Run Crate 0.6.** The specification records
   provenance with schema.org actions, never PROV's `wasDerivedFrom`, which
@@ -16,23 +17,36 @@ and record a new decision here.
   or was told: the uploader is the `creator`, and the run has no `endTime`,
   since lbf never sees the run.
 - **A profile is JSON Schema over the crate itself, as bronze's
-  `frame.json` lays it out, and over the properties given as one record.**
-  Bronze 0.4.0 checked a view only lbf used (`data` for the files beside
-  `crate` for its metadata), so profile authors learned lbf's names rather than
-  RO-Crate's. From 0.7.0 json-gold frames the crate's flat graph into a tree,
-  with what the root refers to embedded and properties keyed by name, so what a
-  crate stores, what a profile checks and what RO-Crate tools read share one
-  vocabulary. The properties a publisher gives are checked apart, against
-  `$defs/properties`, as the flat record flags, files and forms give, so a
-  profile doubles as a form's schema without lbf reshaping the crate. The frame
-  is part of bronze's version. Files refer to nothing, so they join the tree
-  after framing, whose time grows with the square of the entities.
+  `frame.json` lays it out, and over nothing else.** Bronze 0.4.0 checked a
+  view only lbf used (`data` for the files beside `crate` for its metadata), so
+  profile authors learned lbf's names rather than RO-Crate's. From 0.7.0
+  json-gold frames the crate's flat graph into a tree, with what the root
+  refers to embedded, so what a crate stores, what a profile checks and what
+  RO-Crate tools read share one vocabulary. 0.7.0 still checked the properties
+  given apart, against a second schema at `$defs/properties` that only lbf
+  knew to apply. From 0.8.0 a profile is one schema over one document, so any
+  JSON-LD processor and any JSON Schema validator can check a dataset without
+  lbf. The frame is part of bronze's version. Files refer to nothing, so they
+  join the tree after framing, whose time grows with the square of the entities.
+- **A property a profile declares is a term of the crate's root.** A profile
+  declares a property by naming it at the crate's root, in `properties`,
+  `required` or a condition, beside `hasPart` and `mentions`. lbf writes it on
+  the dataset under that name, maps the name in the crate's `@context` to
+  [docs/properties.md](properties.md)`#<name>`, and defines the term in the
+  crate as an `rdf:Property` with the profile's `title` and `description`, as
+  RO-Crate asks of an ad hoc term. So a property's schema is as flat as what a
+  publisher or a form gives, and a profile can tie a property to the rest of
+  the crate. One namespace holds every property, so a name means the same
+  whichever profile declares it, and bronze's frame reads any of them through
+  `@vocab`. A name RO-Crate's context already defines is refused, since the
+  crate could not give it another meaning.
 - **A property's type and unit are its profile's.** `--property` gives text;
-  the profile's `type` makes it a number or true/false in the crate, and
-  `x-unitCode` and `x-unitText` become schema.org's `unitCode` (a unit's URL,
-  such as QUDT's) and `unitText`. JSON Schema has no word for a unit, so these
-  are annotations named after the terms they fill. `lbf fetch --json` gives
-  properties back as text, as a `--provenance` file takes them.
+  the profile's `type` makes it a number or true/false in the crate. A
+  property whose schema has a `value` of its own is a quantity, schema.org's
+  `QuantitativeValue`: the value is typed by `value`'s schema, and its
+  `unitCode` (a unit's URL, such as QUDT's) and `unitText` are what the schema
+  fixes them to with `const`. `lbf fetch --json` gives properties back as
+  text, as a `--provenance` file takes them.
 - **A dataset keeps the exact schemas it met, as files.** Each is
   `ro-crate-profiles/<name>/<version>/profile.json` beside the published folder,
   a `File` with its `sha256`, linked from `conformsTo` through the Profiles

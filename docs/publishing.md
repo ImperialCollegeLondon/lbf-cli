@@ -7,7 +7,7 @@ logins need the OS credential store, so the static Linux build uses `az` or
 stops with nothing uploaded if not.
 
 Every publish is validated before anything is uploaded. Every dataset must meet
-the bronze profile (`profiles/bronze/0.7.0/profile.json`, compiled into the binary),
+the bronze profile (`profiles/bronze/0.8.0/profile.json`, compiled into the binary),
 plus each one given with `--profile`. Derived datasets record what they came from:
 
 ```
@@ -40,7 +40,8 @@ must be the same instrument. Field names are exact: unknown or differently
 cased fields are rejected, as is anything after the closing brace.
 
 The crate is RO-Crate 1.3, in schema.org terms or those RO-Crate adopts:
-properties are `PropertyValue`s, the parent is `isBasedOn`, and a derived
+a property a profile declares is a term of the dataset, any other a
+`PropertyValue`, the parent is `isBasedOn`, and a derived
 dataset also has a `CreateAction` run, which the root `mentions`, conforming to
 Process Run Crate 0.6.
 
@@ -49,41 +50,53 @@ ends in `/<name>/<version>`, e.g. `https://example.org/profiles/plate-read/0.1.0
 It builds on bronze, or on another profile, with `$ref`; sibling profiles
 (`profiles/<name>/profile.json` or, versioned, `profiles/<name>/<version>/profile.json`)
 and bronze resolve locally. `--profile` repeats for a dataset that meets several.
-A profile checks two things:
 
-- **The crate itself**, in RO-Crate's terms: its root as bronze's
-  `profiles/bronze/0.7.0/frame.json` lays it out, with what the root refers to
-  embedded and `additionalProperty` keyed by name. So `hasPart` lists the
-  published files (each with `@id`, `contentSize`, `encodingFormat`),
-  `isBasedOn` is the parent, `mentions` the run with its `instrument`s, and
-  `license`, `creator` and `conformsTo` are entities.
-- **The properties given**, as one flat record, against the profile's
-  `$defs/properties`. Each property's `type` (`string`, `integer`, `number` or
-  `boolean`) is how lbf stores it, so `--property wavelength_nm=450` is the
-  number 450 in the crate; `x-unitCode` (the unit's URL, e.g. QUDT's
-  `http://qudt.org/vocab/unit/NanoM`) and `x-unitText` (`nm`) become the
-  PropertyValue's `unitCode` and `unitText`.
+A profile checks one thing, the crate itself, in RO-Crate's terms: its root as
+bronze's `profiles/bronze/0.8.0/frame.json` lays it out, with what the root
+refers to embedded. So `hasPart` lists the published files (each with `@id`,
+`contentSize`, `encodingFormat`), `isBasedOn` is the parent, `mentions` the run
+with its `instrument`s, and `license`, `creator` and `conformsTo` are entities.
+Framing a crate with `frame.json` in any JSON-LD processor gives the same
+document for any JSON Schema validator to check, except that its `hasPart` also
+lists the schemas the dataset keeps, where lbf lists only the published files.
+
+A profile declares a property by naming it where it names the crate's own
+terms: in its `properties` or `required`, or in a condition on the root such as
+`if` and `then`. lbf then writes that property on the dataset under its name, as a term the crate defines
+([docs/properties.md](properties.md)), where the profile checks it like any
+other field:
+
+- Its `type` (`string`, `integer`, `number` or `boolean`) is how lbf stores
+  it, so `--property lidded=true` is `true` in the crate.
+- A property whose schema has a `value` of its own is a quantity, a
+  `QuantitativeValue`: `value`'s schema types and checks the number, and the
+  unit is what the schema fixes `unitCode` (the unit's URL, e.g. QUDT's
+  `http://qudt.org/vocab/unit/NanoM`) and `unitText` (`nm`) to.
+- Its name is letters, digits, `_`, `-` and `.`, and not a word RO-Crate's
+  context defines, such as `version` or `duration`.
+
+A property no profile declares is a `PropertyValue` under `additionalProperty`,
+keyed by name, as lbf's own (`subscription_name`, `subscription_id`,
+`source_path`) are.
 
 ```json
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.org/profiles/plate-read/0.1.0",
-  "$ref": "https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.7.0",
+  "$ref": "https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.8.0",
   "title": "Plate read",
+  "required": ["plate_id"],
   "properties": {
     "hasPart": {"description": "The reader's export, saved as readings.csv",
-                "contains": {"properties": {"@id": {"pattern": "(^|/)readings\\.csv$"}}}}
-  },
-  "$defs": {"properties": {
-    "required": ["plate_id"],
-    "properties": {
-      "plate_id": {"type": "string", "title": "Plate barcode", "description": "On the side of the plate",
-                   "examples": ["P-0001"], "pattern": "^P-[0-9]{4}$"},
-      "wavelength_nm": {"type": "integer", "title": "Wavelength", "description": "In nanometres",
-                        "examples": [450], "minimum": 200, "maximum": 1000,
-                        "x-unitCode": "http://qudt.org/vocab/unit/NanoM", "x-unitText": "nm"}
-    }
-  }}
+                "contains": {"properties": {"@id": {"pattern": "(^|/)readings\\.csv$"}}}},
+    "plate_id": {"type": "string", "title": "Plate barcode", "description": "On the side of the plate",
+                 "examples": ["P-0001"], "pattern": "^P-[0-9]{4}$"},
+    "wavelength_nm": {"title": "Wavelength", "description": "In nanometres",
+                      "properties": {
+                        "value": {"type": "integer", "examples": [450], "minimum": 200, "maximum": 1000},
+                        "unitCode": {"const": "http://qudt.org/vocab/unit/NanoM"},
+                        "unitText": {"const": "nm"}}}
+  }
 }
 ```
 
@@ -101,7 +114,9 @@ dataset does not meet profile Plate read (https://example.org/profiles/plate-rea
 `lbf profiles check <dir>` finds what nothing would check or no publisher could
 give well: keywords that are not JSON Schema's, properties without a type,
 title, description or examples, examples that break their own rules, and a
-unit without its URL. Run it before anyone publishes against a profile.
+unit without its URL. Run it before anyone publishes against a profile. A
+profile that still has bronze 0.7.0's `$defs/properties` is refused, since
+nothing would check it.
 
 Each dataset keeps the exact schemas it met, bronze's included, as files beside
 the published folder: `ro-crate-profiles/<name>/<version>/profile.json`. The
