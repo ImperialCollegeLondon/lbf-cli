@@ -549,6 +549,7 @@ func TestConformanceDatasetProfiles(t *testing.T) {
 		"property typed twice":        `"allOf": [{"properties": {"temperature": {"minimum": 1}}}, {"properties": {"temperature": {"type": "integer"}}}], "if": {"properties": {"temperature": {"const": 37}}, "required": ["temperature"]}, "then": {"required": ["operator"]}`,
 		"property value not a schema": `"properties": {"temperature": {"properties": {"value": true}}}`,
 		"property schema a ref":       `"properties": {"temperature": {"$ref": "#/$defs/count"}, "notes": {"allOf": [{"$ref": "#/$defs/nm"}]}}, "$defs": {"count": {"type": "integer", "title": "Count", "maximum": 30}, "nm": {"title": "Length", "properties": {"value": {"$ref": "#/$defs/count"}, "unitText": {"const": "nm"}, "unitCode": {"$ref": "#/$defs/nm"}}}}`,
+		"property named as an entity": `"properties": {"run": {"type": "string"}}`,
 		"record left over":            `"$defs": {"properties": {"required": ["plate_id"]}}`,
 		"property an RO-Crate word":   `"properties": {"version": {"type": "string"}}`,
 		"required an RO-Crate word":   `"required": ["keywords"]`,

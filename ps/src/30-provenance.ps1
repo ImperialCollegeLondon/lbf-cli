@@ -183,10 +183,16 @@ function Assert-LbfProvenance {
     $props.Keys.CopyTo($names, 0)
     [Array]::Sort($names, [StringComparer]::Ordinal)
     foreach ($k in $names) {
-        if ((Test-LbfIn $k 'uploader', 'blob-location', 'run') -or $k.StartsWith('source-', [StringComparison]::Ordinal) -or $k.StartsWith('profile-', [StringComparison]::Ordinal) -or $k.StartsWith('@', [StringComparison]::Ordinal)) {
+        if (Test-LbfNameClash $k) {
             throw (New-LbfError "property $(Format-LbfQuote $k) would clash with an entity or keyword in the crate; choose another name")
         }
     }
+}
+
+# Go's clashes: whether a property's name, as an @id, is one lbf gives an entity of the crate, or is a JSON-LD keyword.
+function Test-LbfNameClash {
+    param([string]$Name)
+    return (Test-LbfIn $Name 'uploader', 'blob-location', 'run') -or $Name.StartsWith('source-', [StringComparison]::Ordinal) -or $Name.StartsWith('profile-', [StringComparison]::Ordinal) -or $Name.StartsWith('@', [StringComparison]::Ordinal)
 }
 
 # Go's url.Parse(s) succeeding with a scheme.

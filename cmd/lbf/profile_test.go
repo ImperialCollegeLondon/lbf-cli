@@ -43,10 +43,11 @@ const roughProfile = `{
     "b": {"type": "string", "default": "x", "minLength": 3, "examples": ["xy"]},
     "c": {"title": "C", "description": "c", "properties": {"value": {"type": "number", "examples": [1]}, "unitCode": {"const": "nm"}}},
     "d": {"type": "object", "title": "D", "description": "d", "examples": [{}]},
-    "f": {"$ref": "#/$defs/count"}
+    "f": {"$ref": "#/$defs/count"},
+    "g": {"$ref": "#/$defs/length"}
   },
   "allOf": [{"properties": {"f": {"title": "F", "description": "f", "examples": [2]}}}],
-  "$defs": {"count": {"type": "integer"}}
+  "$defs": {"count": {"type": "integer"}, "length": {"title": "G", "description": "g", "properties": {"value": {"type": "integer", "minimum": 200, "examples": [5]}}}}
 }`
 
 func plateRead(t *testing.T) string {
@@ -298,6 +299,7 @@ func TestProfilesCheck(t *testing.T) {
 		"property c gives only one of unitCode and unitText",
 		"property c has unitCode nm, but it must be a unit's URL",
 		"property e has no type",
+		"property g: example 5 does not meet the property's own rules",
 		"property d has type object, but a property's value is text, a number or true/false",
 	} {
 		if !slices.Contains(problems, want) && !slices.ContainsFunc(problems, func(p string) bool { return strings.HasPrefix(p, want) }) {

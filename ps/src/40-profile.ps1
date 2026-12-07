@@ -412,6 +412,7 @@ function Get-LbfDeclarationProblem {
     }
     foreach ($name in (Get-LbfSortedUtf8 @((Get-LbfDeclared $Doc).Keys | ForEach-Object { [string]$_ }))) {
         if (Test-LbfIn $name $script:LbfProperties) { return "$name is a property lbf sets itself, which a profile checks under additionalProperty" }
+        if (Test-LbfNameClash $name) { return "property $(Format-LbfQuote $name) would clash with an entity or keyword in the crate; choose another name" }
         if ($script:RoCrateTerms.Contains($name)) { return "$name is RO-Crate's own word, which lbf does not write on a dataset and a property cannot take; give the property another name" }
         if (-not $script:PropertyName.IsMatch($name)) { return "property $(Format-LbfQuote $name) cannot be a name in the crate; use letters, digits, `"_`", `"-`" and `".`"" }
     }
@@ -878,9 +879,8 @@ function Invoke-LbfProfileCheck {
         $field = $fields[$name]
         $parts = Get-LbfObjectAt $field 'properties'
         $value = $field
-        $at = '#/properties/' + $name
         $v = Get-LbfObjectAt $parts 'value'
-        if ($null -ne $v) { $value = $v; $at += '/properties/value' }
+        if ($null -ne $v) { $value = $v }
         $say = { param($text) $problems.Add("property $name$text") }
         $none = { param($of, $k) -not $of.Contains($k) -or $null -eq $of[$k] }
         $type = $null
@@ -908,10 +908,17 @@ function Invoke-LbfProfileCheck {
         }
         if ($hasCode -ne $hasText) { & $say ' gives only one of unitCode and unitText; give both, the unit''s URL and how people write it' }
         $sch = $null
-        try { $sch = Get-LbfCompiledSchema $target.Compiler ($target.ID + $at) $false } catch { continue }
+        try { $sch = Get-LbfCompiledSchema $target.Compiler ($target.ID + '#/properties/' + $name) $false } catch { continue }
         if ($value.Contains('examples') -and (Get-LbfJsonTypeName $value['examples']) -eq 'array') {
             foreach ($ex in $value['examples']) {
-                if ($null -ne (Invoke-LbfSchemaValidate $sch $ex)) { & $say ": example $(Get-LbfExampleText $ex -AsFloat) does not meet the property's own rules" }
+                $written = $ex
+                if ($null -ne $v) {
+                    $written = New-LbfOrdered
+                    $written['value'] = $ex
+                    if ($hasCode) { $written['unitCode'] = $unitCode['const'] }
+                    if ($hasText) { $written['unitText'] = $unitText['const'] }
+                }
+                if ($null -ne (Invoke-LbfSchemaValidate $sch $written)) { & $say ": example $(Get-LbfExampleText $ex -AsFloat) does not meet the property's own rules" }
             }
         }
     }

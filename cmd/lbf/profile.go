@@ -298,6 +298,8 @@ func declarationProblem(raw []byte) error {
 		switch _, taken := roCrateTerms()[name]; {
 		case slices.Contains(lbfProperties, name):
 			return fmt.Errorf("%s is a property lbf sets itself, which a profile checks under additionalProperty", name)
+		case clashes(name):
+			return fmt.Errorf("property %q would clash with an entity or keyword in the crate; choose another name", name)
 		case taken:
 			return fmt.Errorf("%s is RO-Crate's own word, which lbf does not write on a dataset and a property cannot take; give the property another name", name)
 		case !propertyName.MatchString(name):
@@ -732,9 +734,9 @@ func checkProfile(dir string) (*profile, []string, error) {
 		}
 		field := fields[name]
 		parts, _ := field["properties"].(map[string]any)
-		value, at := field, "#/properties/"+name
-		if v, ok := parts["value"].(map[string]any); ok {
-			value, at = v, at+"/properties/value"
+		value, quantity := parts["value"].(map[string]any)
+		if !quantity {
+			value = field
 		}
 		say := func(format string, a ...any) { problems = append(problems, "property "+name+fmt.Sprintf(format, a...)) }
 		switch {
@@ -764,13 +766,24 @@ func checkProfile(dir string) (*profile, []string, error) {
 		if hasCode != hasText {
 			say(" gives only one of unitCode and unitText; give both, the unit's URL and how people write it")
 		}
-		sch, err := target.compiler.Compile(target.id + at)
+		sch, err := target.compiler.Compile(target.id + "#/properties/" + name)
 		if err != nil {
 			continue
 		}
 		examples, _ := value["examples"].([]any)
 		for _, ex := range examples {
-			if sch.Validate(ex) != nil {
+			written := ex
+			if quantity {
+				q := map[string]any{"value": ex}
+				if hasCode {
+					q["unitCode"] = code
+				}
+				if text, ok := unitText["const"]; ok {
+					q["unitText"] = text
+				}
+				written = q
+			}
+			if sch.Validate(written) != nil {
 				say(": example %s does not meet the property's own rules", exampleText(ex))
 			}
 		}

@@ -206,9 +206,14 @@ func (p provenance) check() error {
 		}
 	}
 	for k := range p.Properties {
-		if k == "uploader" || k == "blob-location" || k == "run" || strings.HasPrefix(k, "source-") || strings.HasPrefix(k, "profile-") || strings.HasPrefix(k, "@") {
+		if clashes(k) {
 			return fmt.Errorf("property %q would clash with an entity or keyword in the crate; choose another name", k)
 		}
 	}
 	return nil
+}
+
+// Whether a property's name, as an @id, is one lbf gives an entity of the crate, or is a JSON-LD keyword.
+func clashes(name string) bool {
+	return name == "uploader" || name == "blob-location" || name == "run" || strings.HasPrefix(name, "source-") || strings.HasPrefix(name, "profile-") || strings.HasPrefix(name, "@")
 }
