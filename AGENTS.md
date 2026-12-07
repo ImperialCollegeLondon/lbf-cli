@@ -2,10 +2,10 @@
 
 A Go CLI that publishes datasets to the lab's Azure storage with an RO-Crate beside them, checks each against profiles, and fetches them back.
 
-- Domain words (dataset, parent, instrument, property, profile, frame, crate): `CONTEXT.md`. Use them in code, messages and docs.
-- Changing the crate lbf writes, the frame, a profile, or what publish and fetch take and print: read `docs/design-decisions.md` first, and record any new decision there with its reason.
-- Bronze is compiled in from `profiles/bronze/<version>/` (`profile.json` and `frame.json`). Changing either is a new bronze version in a new folder, with its `$id` naming that folder, and changes what every profile built on it means.
-- json-gold runs offline: the RO-Crate 1.3 context is `cmd/lbf/ro-crate-1.3-context.json`, which also serves the 1.2 URL for crates earlier lbf versions wrote.
+- Domain words (dataset, parent, instrument, property, profile, crate): `CONTEXT.md`. Use them in code, messages and docs.
+- Changing the crate lbf writes, a profile, how the crate's root is laid out for profiles to check, or what publish and fetch take and print: read `docs/design-decisions.md` first, and record any new decision there with its reason.
+- Bronze is compiled in from `profiles/bronze/<version>/profile.json`. Changing it, or how `embeddedRoot` lays the crate's root out for profiles to check, is a new bronze version in a new folder, with its `$id` naming that folder, and changes what every profile built on it means.
+- lbf reads crates as plain JSON and holds no JSON-LD processor. `cmd/lbf/ro-crate-1.3-context.json` gives it the names RO-Crate defines; only the tests run json-gold, offline, to check a crate against that context.
 
 ## Checking a change
 

@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,6 +55,57 @@ func derivedPublication(t *testing.T, prof *profile) publication {
 	}
 }
 
+func TestProfilesCheckTheRootWithWhatItRefersToInside(t *testing.T) {
+	prof, err := loadProfiles(nil)
+	must(t, err)
+	pub := derivedPublication(t, prof)
+	pub.Files = append(pub.Files, localFile{Rel: profilesDir + "/bronze/0.8.0/profile.json", Size: 1})
+	crate, err := pub.buildCrate(target{User: "u", Container: "silver"}, time.Now())
+	must(t, err)
+	view, err := embeddedRoot(crate)
+	must(t, err)
+	at := func(v any, path ...any) any {
+		for _, step := range path {
+			switch step := step.(type) {
+			case string:
+				m, _ := v.(map[string]any)
+				v = m[step]
+			case int:
+				l, _ := v.([]any)
+				if step >= len(l) {
+					return nil
+				}
+				v = l[step]
+			}
+		}
+		return v
+	}
+	var bronze any
+	for _, p := range view["conformsTo"].([]any) {
+		if at(p, "hasResource") != nil {
+			bronze = p
+		}
+	}
+	for _, c := range []struct {
+		what      string
+		got, want any
+	}{
+		{"an entity the root refers to", at(view, "creator", "name"), "u"},
+		{"one two references away", at(view, "mentions", 0, "instrument", 0, "version"), "0.1.0"},
+		{"a single parent, in a list", at(view, "isBasedOn", 0, "identifier"), "20261007-causal-bison-9ece"},
+		{"a property no profile declares", at(view, "additionalProperty", "plate_id", "value"), "P-0001"},
+		{"an @id, as the crate writes it", at(bronze, "hasResource", 0, "hasRole", "@id"), roleSchema},
+		{"the root, referred to from inside", at(view, "mentions", 0, "result", "@id"), "./"},
+	} {
+		if c.got != c.want {
+			t.Errorf("%s: %v, not %v", c.what, c.got, c.want)
+		}
+	}
+	if parts := view["hasPart"].([]any); len(parts) != 1 || at(parts[0], "@id") != "plate1/readings.csv" {
+		t.Errorf("hasPart lists more than the published files: %v", parts)
+	}
+}
+
 func TestCrateUsesOnlyTermsItsContextDefines(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "minimal-silver", "0.1.0", "profile.json"), minimalSilverProfile)
@@ -76,9 +128,18 @@ func TestCrateUsesOnlyTermsItsContextDefines(t *testing.T) {
 	}
 }
 
+type compiledContext struct{ context any }
+
+func (l compiledContext) LoadDocument(u string) (*ld.RemoteDocument, error) {
+	if u != roCrateContext {
+		return nil, errors.New("the crate uses the context " + u)
+	}
+	return &ld.RemoteDocument{DocumentURL: u, Document: l.context}, nil
+}
+
 // JSON-LD drops a key that is not a term of the context without a word.
 func checkTerms(crate []byte) error {
-	opts, err := jsonld()
+	context, err := ld.DocumentFromReader(bytes.NewReader(roCrateContextJSON))
 	if err != nil {
 		return err
 	}
@@ -86,9 +147,11 @@ func checkTerms(crate []byte) error {
 	if err != nil {
 		return err
 	}
-	sopts := opts.Copy()
-	sopts.SafeMode = true
-	_, err = ld.NewJsonLdProcessor().Expand(doc, sopts)
+	opts := ld.NewJsonLdOptions("https://crate.invalid/")
+	opts.ProcessingMode = ld.JsonLd_1_1
+	opts.DocumentLoader = compiledContext{context}
+	opts.SafeMode = true
+	_, err = ld.NewJsonLdProcessor().Expand(doc, opts)
 	return err
 }
 

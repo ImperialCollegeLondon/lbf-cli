@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/ImperialCollegeLondon/lbf-cli/profiles"
 )
 
 const plateReadProfile = `{
@@ -152,16 +150,6 @@ func TestDeclaredFollowsRefsWithinTheProfileOnce(t *testing.T) {
 	got := declared([]byte(`{"allOf": [{"$ref": "#/$defs/a"}], "$defs": {"a": {"required": ["plate_id"], "$ref": "#/$defs/b"}, "b": {"properties": {"well": {"type": "string"}}, "$ref": "#/$defs/a"}}}`))
 	if len(got) != 2 || got["plate_id"] == nil || got["well"]["type"] != "string" {
 		t.Fatalf("declared %v", got)
-	}
-}
-
-func TestBronzeFrameReadsPropertyTerms(t *testing.T) {
-	var frame struct {
-		Context []any `json:"@context"`
-	}
-	must(t, json.Unmarshal(profiles.BronzeFrame, &frame))
-	if local, _ := frame.Context[1].(map[string]any); local["@vocab"] != propertyTerms {
-		t.Fatalf("frame.json's @vocab is %v, but crates define properties under %s", local["@vocab"], propertyTerms)
 	}
 }
 

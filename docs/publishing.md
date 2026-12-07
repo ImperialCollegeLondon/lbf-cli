@@ -51,14 +51,13 @@ It builds on bronze, or on another profile, with `$ref`; sibling profiles
 (`profiles/<name>/profile.json` or, versioned, `profiles/<name>/<version>/profile.json`)
 and bronze resolve locally. `--profile` repeats for a dataset that meets several.
 
-A profile checks one thing, the crate itself, in RO-Crate's terms: its root as
-bronze's `profiles/bronze/0.8.0/frame.json` lays it out, with what the root
-refers to embedded. So `hasPart` lists the published files (each with `@id`,
-`contentSize`, `encodingFormat`), `isBasedOn` is the parent, `mentions` the run
-with its `instrument`s, and `license`, `creator` and `conformsTo` are entities.
-Framing a crate with `frame.json` in any JSON-LD processor gives the same
-document for any JSON Schema validator to check, except that its `hasPart` also
-lists the schemas the dataset keeps, where lbf lists only the published files.
+A profile checks one thing, the crate itself, in RO-Crate's terms: its root,
+with everything the root refers to written inside it. So `hasPart` lists the
+published files (each with `@id`, `contentSize`, `encodingFormat`), `isBasedOn`
+is the parent, `mentions` the run with its `instrument`s, and `license`,
+`creator` and `conformsTo` are entities. `hasPart`, `conformsTo`, `isBasedOn`,
+`mentions`, `instrument`, `object` and `hasResource` are lists however many
+values they hold, and `additionalProperty` is keyed by each property's name.
 
 A profile declares a property by naming it where it names the crate's own
 terms: in its `properties` or `required`, or in a condition on the root such as

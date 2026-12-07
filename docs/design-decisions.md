@@ -16,18 +16,34 @@ and record a new decision here.
   earlier lbf versions wrote and lbf still reads. lbf records only what it saw
   or was told: the uploader is the `creator`, and the run has no `endTime`,
   since lbf never sees the run.
-- **A profile is JSON Schema over the crate itself, as bronze's
-  `frame.json` lays it out, and over nothing else.** Bronze 0.4.0 checked a
-  view only lbf used (`data` for the files beside `crate` for its metadata), so
-  profile authors learned lbf's names rather than RO-Crate's. From 0.7.0
-  json-gold frames the crate's flat graph into a tree, with what the root
-  refers to embedded, so what a crate stores, what a profile checks and what
-  RO-Crate tools read share one vocabulary. 0.7.0 still checked the properties
-  given apart, against a second schema at `$defs/properties` that only lbf
-  knew to apply. From 0.8.0 a profile is one schema over one document, so any
-  JSON-LD processor and any JSON Schema validator can check a dataset without
-  lbf. The frame is part of bronze's version. Files refer to nothing, so they
-  join the tree after framing, whose time grows with the square of the entities.
+- **A profile is JSON Schema over the crate itself, and over nothing else.**
+  Bronze 0.4.0 checked a view only lbf used (`data` for the files beside
+  `crate` for its metadata), so profile authors learned lbf's names rather
+  than RO-Crate's. From 0.7.0 a profile checks the crate's root with what it
+  refers to written inside it, so what a crate stores, what a profile checks
+  and what RO-Crate tools read share one vocabulary. 0.7.0 still checked the
+  properties given apart, against a second schema at `$defs/properties` that
+  only lbf knew to apply. From 0.8.0 a profile is one schema over one document.
+- **A profile author reads one file, and lbf lays the crate's root out
+  itself.** A crate is a flat list of entities that refer to one another by
+  `@id`, and JSON Schema cannot follow a reference, so the root is checked
+  with each entity it refers to written in place of the reference. The rule is
+  fixed and short: an `@id` is as the crate writes it; an entity the crate
+  does not hold, or one already being written, stays a reference; `hasPart`,
+  `conformsTo`, `isBasedOn`, `mentions`, `instrument`, `object` and
+  `hasResource` are always lists; `additionalProperty` is keyed by name; and
+  `hasPart` lists the published files, not the schemas the dataset keeps.
+  0.7.0 and the first 0.8.0 drafts stated this as a JSON-LD frame,
+  `frame.json`, beside `profile.json`, which json-gold applied. It was a
+  second file in a second language that no profile author wrote, yet each had
+  to learn it to read a profile. It also could not give the whole layout,
+  since the files joined after framing, and json-gold's framing follows an
+  earlier draft of JSON-LD 1.1 Framing, so another processor was not sure to
+  give the same tree. It rewrote an `@id` under a prefix of the RO-Crate
+  context too, so a profile saw `profrole:schema` where the crate says
+  `http://www.w3.org/ns/dx/prof/role/schema`. lbf.ps1 always laid the root
+  out in plain code, so both now do, and the conformance tests hold them to
+  the same result. The layout is still part of bronze's version.
 - **A property a profile declares is a term of the crate's root.** A profile
   declares a property by naming it at the crate's root, in `properties`,
   `required` or a condition, beside `hasPart` and `mentions`. lbf writes it on
@@ -37,8 +53,7 @@ and record a new decision here.
   RO-Crate asks of an ad hoc term. So a property's schema is as flat as what a
   publisher or a form gives, and a profile can tie a property to the rest of
   the crate. One namespace holds every property, so a name means the same
-  whichever profile declares it, and bronze's frame reads any of them through
-  `@vocab`. A name RO-Crate's context already defines is refused, since the
+  whichever profile declares it. A name RO-Crate's context already defines is refused, since the
   crate could not give it another meaning.
 - **A property's type and unit are its profile's.** `--property` gives text;
   the profile's `type` makes it a number or true/false in the crate. A

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"cmp"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -278,6 +279,9 @@ func atPointer(doc any, pointer string) any {
 	return doc
 }
 
+//go:embed ro-crate-1.3-context.json
+var roCrateContextJSON []byte
+
 // The words the RO-Crate context defines, whose meaning a property cannot take over.
 var roCrateTerms = sync.OnceValue(func() map[string]any {
 	var doc struct {
@@ -360,7 +364,7 @@ func (p *profile) ids() []string {
 	return ids
 }
 
-// Checks the crate's framed root against each profile, bronze first.
+// Checks the crate's root, with what it refers to embedded, against each profile, bronze first.
 func (p *profile) validate(view map[string]any) error {
 	crate, err := asInstance(view)
 	if err != nil {

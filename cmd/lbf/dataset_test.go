@@ -35,7 +35,7 @@ func TestSymlinkedRootIsNamedAfterTheLink(t *testing.T) {
 	pub := publication{ID: newID(), Source: source, Files: files, Profile: prof, Provenance: provenance{Properties: propertyValues{}}}
 	raw, err := pub.buildCrate(target{User: "u"}, time.Now())
 	must(t, err)
-	view, err := framedRoot(raw)
+	view, err := embeddedRoot(raw)
 	must(t, err)
 	if got := view["hasPart"].([]any)[0].(map[string]any)["@id"]; got != "results/x.txt" {
 		t.Fatalf("profile sees %v", got)

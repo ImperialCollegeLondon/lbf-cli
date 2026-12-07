@@ -40,11 +40,8 @@ A named value describing a dataset, e.g. `sample_id` or `wavelength_nm`: text, a
 _Avoid_: tag, metadata field
 
 **Profile**:
-A named, versioned JSON Schema a dataset must meet before it is published, over its crate as the frame lays it out. Identified by a URI ending in its name and version, which the crate records, and the dataset keeps the schema itself. Profiles build on one another, and every dataset meets the bronze profile as well as its own.
+A named, versioned JSON Schema a dataset must meet before it is published. It checks the crate's root with everything the root refers to written inside it: the files as `hasPart`, each property the profile declares under its name, and the rest under `additionalProperty`, keyed by name. Identified by a URI ending in its name and version, which the crate records, and the dataset keeps the schema itself. Profiles build on one another, and every dataset meets the bronze profile as well as its own.
 _Avoid_: schema, shape, contract
-
-**Frame**:
-How lbf lays a crate's root out for profiles to check: what the root refers to embedded, its files as `hasPart`, each property a profile declares under its name, and the rest under `additionalProperty`, keyed by name. Part of the bronze profile's version.
 
 **Crate**:
 The RO-Crate record published beside a dataset's files: its ID, parent, instruments, properties, files and profiles.
