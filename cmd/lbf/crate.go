@@ -72,7 +72,7 @@ func (p publication) validate(t target) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	if err := p.Profile.validate(view, p.Profile.record(p.Provenance.Properties)); err != nil {
+	if err := p.Profile.validate(view); err != nil {
 		return time.Time{}, err
 	}
 	logf("[profile] meets %s\n", strings.Join(p.Profile.ids(), ", "))
@@ -100,7 +100,7 @@ func (p publication) crate(t target) ([]byte, error) {
 
 // RO-Crate 1.3, flattened; encoding/json sorts keys.
 func (p publication) buildCrate(t target, published time.Time) ([]byte, error) {
-	props := p.properties(t)
+	props, terms, described := p.properties(t)
 	parts := make([]entity, len(p.Files))
 	for i, f := range p.Files {
 		parts[i] = ref(fileID(f.Rel))
@@ -130,7 +130,8 @@ func (p publication) buildCrate(t target, published time.Time) ([]byte, error) {
 		root["creator"] = ref("#uploader")
 		graph = append(graph, entity{"@id": "#uploader", "@type": "Person", "name": uploader})
 	}
-	graph = append(graph, props...)
+	maps.Copy(root, terms)
+	graph = append(append(graph, props...), described...)
 	if p.Provenance.DerivedFrom != "" {
 		root["isBasedOn"] = ref(parentID(p.Provenance.DerivedFrom))
 		root["mentions"] = ref("#run")
@@ -157,35 +158,58 @@ func (p publication) buildCrate(t target, published time.Time) ([]byte, error) {
 	for _, f := range p.Files {
 		graph = append(graph, fileEntity(f))
 	}
+	context := any(roCrateContext)
+	if len(terms) > 0 {
+		local := map[string]string{}
+		for name := range terms {
+			local[name] = propertyTerms + name
+		}
+		context = []any{roCrateContext, local}
+	}
 	return json.MarshalIndent(map[string]any{
-		"@context": roCrateContext,
+		"@context": context,
 		"@graph":   graph,
 	}, "", "    ")
 }
 
-// lbf's own properties, then the publisher's by name.
-func (p publication) properties(t target) []entity {
+// lbf's own properties and those no profile declares, as PropertyValues; one a profile declares is a term of the root, with the entities that define the term and hold a quantity.
+func (p publication) properties(t target) (props []entity, terms map[string]any, described []entity) {
 	pv := func(name string, value any) entity {
 		return entity{"@id": "#" + fileID(name), "@type": "PropertyValue", "name": name, "value": value}
 	}
-	props := []entity{
+	props = []entity{
 		pv("subscription_name", orUnknown(t.SubscriptionName)),
 		pv("subscription_id", orUnknown(t.SubscriptionID)),
 		pv("source_path", filepath.ToSlash(p.Source)),
 	}
+	terms = map[string]any{}
 	kinds := p.Profile.propertyKinds()
-	for _, k := range slices.Sorted(maps.Keys(p.Provenance.Properties)) {
-		kind := kinds[k]
-		e := pv(k, kind.value(p.Provenance.Properties[k]))
-		if kind.unitCode != "" {
-			e["unitCode"] = kind.unitCode
+	for _, name := range slices.Sorted(maps.Keys(p.Provenance.Properties)) {
+		kind, declared := kinds[name]
+		value := kind.value(p.Provenance.Properties[name])
+		if !declared {
+			props = append(props, pv(name, value))
+			continue
 		}
-		if kind.unitText != "" {
-			e["unitText"] = kind.unitText
+		terms[name] = value
+		if kind.quantity {
+			quantity := entity{"@id": "#" + fileID(name), "@type": "QuantitativeValue", "value": value}
+			if kind.unitCode != "" {
+				quantity["unitCode"] = kind.unitCode
+			}
+			if kind.unitText != "" {
+				quantity["unitText"] = kind.unitText
+			}
+			terms[name] = ref("#" + fileID(name))
+			described = append(described, quantity)
 		}
-		props = append(props, e)
+		term := entity{"@id": propertyTerms + name, "@type": "rdf:Property", "name": cmp.Or(kind.title, name)}
+		if kind.description != "" {
+			term["description"] = kind.description
+		}
+		described = append(described, term)
 	}
-	return props
+	return props, terms, described
 }
 
 func parentID(id string) string { return "#source-" + id }
@@ -414,7 +438,7 @@ func (c storedCrate) differsFrom(p publication) ([]string, error) {
 	}
 	given := p.Provenance
 	given.Properties = propertyValues{}
-	for name, v := range p.Profile.record(p.Provenance.Properties) {
+	for name, v := range p.Profile.typed(p.Provenance.Properties) {
 		given.Properties[name] = valueText(v)
 	}
 	if p.Provenance.Name == "" {
@@ -459,6 +483,15 @@ func (c storedCrate) statement() (provenance, []string, error) {
 	for name, pv := range obj(view["additionalProperty"]) {
 		if !slices.Contains(lbfProperties, name) {
 			p.Properties[name] = valueText(obj(pv)["value"])
+		}
+	}
+	// The frame's context names no property a profile declares, so each is read by its term's URL; a quantity's value is inside it.
+	for key, v := range view {
+		if name, ok := strings.CutPrefix(key, propertyTerms); ok {
+			if quantity, ok := v.(map[string]any); ok {
+				v = quantity["value"]
+			}
+			p.Properties[name] = valueText(v)
 		}
 	}
 	for _, parent := range slices.Concat(asList(view["isBasedOn"]), asList(view["wasDerivedFrom"])) {

@@ -31,11 +31,15 @@ func Build(root, version string) ([]byte, error) {
 	}
 	sort.Strings(srcs)
 
-	bronze, err := os.ReadFile(filepath.Join(root, "profiles", "bronze", "0.7.0", "profile.json"))
+	bronze, err := os.ReadFile(filepath.Join(root, "profiles", "bronze", "0.8.0", "profile.json"))
 	if err != nil {
 		return nil, err
 	}
 	browse, err := os.ReadFile(filepath.Join(root, "cmd", "lbf", "browse.html"))
+	if err != nil {
+		return nil, err
+	}
+	terms, err := roCrateTerms(filepath.Join(root, "cmd", "lbf", "ro-crate-1.3-context.json"))
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +55,7 @@ func Build(root, version string) ([]byte, error) {
 	for _, e := range []struct {
 		name string
 		raw  []byte
-	}{{"EmbeddedBronzeProfile", bronze}, {"EmbeddedBrowseHtml", browse}} {
+	}{{"EmbeddedBronzeProfile", bronze}, {"EmbeddedBrowseHtml", browse}, {"EmbeddedRoCrateTerms", terms}} {
 		text, err := hereString(e.raw)
 		if err != nil {
 			return nil, fmt.Errorf("embedding %s: %w", e.name, err)
@@ -77,6 +81,26 @@ func Build(root, version string) ([]byte, error) {
 		}
 	}
 	return bytes.ReplaceAll(b.Bytes(), []byte("\n"), []byte("\r\n")), nil
+}
+
+// The words the RO-Crate context defines, one to a line, which the script refuses as a property's name as the Go lbf does.
+func roCrateTerms(path string) ([]byte, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var doc struct {
+		Context map[string]json.RawMessage `json:"@context"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	terms := make([]string, 0, len(doc.Context))
+	for term := range doc.Context {
+		terms = append(terms, term)
+	}
+	sort.Strings(terms)
+	return []byte(strings.Join(terms, "\n")), nil
 }
 
 var marker = regexp.MustCompile(`\{\{U\+[0-9A-F]+\}\}`)

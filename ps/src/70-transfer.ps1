@@ -385,6 +385,17 @@ function Get-LbfCrateStatement {
     foreach ($name in $indexed.Keys) {
         if (-not (Test-LbfIn $name $script:LbfOwnProperties)) { $prov.Properties[$name] = Get-LbfStatedValueText $indexed[$name] }
     }
+    # A property a profile declares is the root's value under the key the crate's own @context maps to its term; a quantity's value is inside it.
+    foreach ($c in (Get-LbfJsonList $Crate.Context)) {
+        if (-not ($c -is [System.Collections.IDictionary]) -or -not ($root -is [System.Collections.IDictionary])) { continue }
+        foreach ($key in @($c.Keys)) {
+            $term = $c[$key]
+            if (-not ($term -is [string]) -or -not $term.StartsWith($script:PropertyTerms, [StringComparison]::Ordinal) -or -not $root.Contains($key)) { continue }
+            $node = @{ value = $root[$key] }
+            foreach ($q in (Get-LbfStatedNodes $root $key $entities)) { if ($q -is [System.Collections.IDictionary]) { $node = $q } }
+            $prov.Properties[$term.Substring($script:PropertyTerms.Length)] = Get-LbfStatedValueText $node
+        }
+    }
     $parents = New-Object System.Collections.Generic.List[object]
     foreach ($p in (Get-LbfStatedNodes $root 'isBasedOn' $entities)) { $parents.Add($p) }
     foreach ($p in (Get-LbfStatedNodes $root 'wasDerivedFrom' $entities)) { $parents.Add($p) }
@@ -417,7 +428,7 @@ function Compare-LbfCrateWithPublication {
     $stated = $st.Provenance
     $mine = $Publication.Provenance.Clone()
     $mine.Properties = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
-    $record = Get-LbfProfileRecord $Publication.Profile $Publication.Provenance.Properties
+    $record = Get-LbfTypedProperties $Publication.Profile $Publication.Provenance.Properties
     foreach ($k in $record.Keys) { $mine.Properties[$k] = Get-LbfValueText $record[$k] }
     if ([string]::IsNullOrEmpty($mine.Name)) { $stated.Name = '' }
     if ([string]::IsNullOrEmpty($mine.Description)) { $stated.Description = '' }

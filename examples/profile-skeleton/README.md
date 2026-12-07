@@ -2,7 +2,7 @@
 
 Two profiles to copy when writing your own: `plate-read`, for a plate as the
 reader exported it, and `plate-summary`, for statistics derived from one by a
-script. Both build on lbf's bronze profile 0.7.0. How profiles work is in
+script. Both build on lbf's bronze profile 0.8.0. How profiles work is in
 [docs/publishing.md](../../docs/publishing.md).
 
 ```
@@ -16,18 +16,20 @@ example/
   summary.properties.json
 ```
 
-## A profile's two halves
+## What a profile checks
 
-`properties` checks the crate itself, in RO-Crate's terms. `plate-read` asks
-that some file in `hasPart` be `readings.csv`; `plate-summary` requires a parent
-(`isBasedOn`) and a run (`mentions`) whose `instrument` is the plate-summary
-script.
+A profile is one JSON Schema over the crate itself, in RO-Crate's terms.
+`plate-read` asks that some file in `hasPart` be `readings.csv`;
+`plate-summary` requires a parent (`isBasedOn`) and a run (`mentions`) whose
+`instrument` is the plate-summary script.
 
-`$defs/properties` checks the properties a publisher gives, as one record. Give
-each property a `type`, `title`, `description` and `examples`: lbf stores the
-value as that type, and says the title, description and first example when a
-dataset falls short. A unit is `x-unitCode`, its URL, and `x-unitText`, how
-people write it; lbf records both on the property in the crate.
+A property is declared the same way, by naming it under `properties`: lbf then
+writes it on the dataset under that name. Give each a `type`, `title`,
+`description` and `examples`: lbf stores the value as that type, and says the
+title, description and first example when a dataset falls short. A quantity,
+such as `wavelength_nm`, has a `value` with the type and examples, and fixes
+its unit with `unitCode`, the unit's URL, and `unitText`, how people write it;
+lbf records all three in the crate.
 
 ## Check, then publish
 

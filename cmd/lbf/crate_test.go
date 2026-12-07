@@ -69,7 +69,7 @@ func TestCrateUsesOnlyROCrateTerms(t *testing.T) {
 
 	var doc map[string]any
 	must(t, json.Unmarshal(crate, &doc))
-	doc["@graph"].([]any)[0].(map[string]any)["plate_id"] = "P-0001"
+	doc["@graph"].([]any)[0].(map[string]any)["well_count"] = 96
 	bad, _ := json.Marshal(doc)
 	if err := checkTerms(bad); err == nil {
 		t.Fatal("a key that is not a term was accepted")

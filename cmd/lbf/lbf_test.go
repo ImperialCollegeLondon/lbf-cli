@@ -393,15 +393,15 @@ func writeFile(t *testing.T, path, body string) {
 const minimalSilverProfile = `{
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.org/profiles/minimal-silver/0.1.0",
-  "$ref": "https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.7.0",
-  "required": ["isBasedOn", "mentions"],
-  "$defs": {"properties": {"required": ["sample_id"]}}
+  "$ref": "https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.8.0",
+  "required": ["isBasedOn", "mentions", "sample_id"]
 }`
 
 const cellPaintingProfile = `{
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.org/profiles/cell-painting/0.1.0",
   "$ref": "https://example.org/profiles/minimal-silver/0.1.0",
+  "required": ["plate_id"],
   "properties": {
     "hasPart": {"allOf": [
       {"contains": {"properties": {"@id": {"pattern": "(^|/)plate_map\\.csv$"}}}},
@@ -409,8 +409,7 @@ const cellPaintingProfile = `{
       {"items": {"properties": {"@id": {"pattern": "^[^/]+/(plate_map\\.csv|features/.+|qc/.+)$"}}}}
     ]},
     "mentions": {"contains": {"properties": {"instrument": {"contains": {"properties": {"name": {"const": "CellProfiler"}}}}}}}
-  },
-  "$defs": {"properties": {"required": ["plate_id"]}}
+  }
 }`
 
 func cellPaintingRun() publication {
@@ -446,7 +445,7 @@ func TestProfileChecksDataAndCrate(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"/profiles/bronze/0.7.0", "/profiles/minimal-silver/0.1.0", "/profiles/cell-painting/0.1.0", processRunCrate,
+		"/profiles/bronze/0.8.0", "/profiles/minimal-silver/0.1.0", "/profiles/cell-painting/0.1.0", processRunCrate,
 		`"isBasedOn": {`, `"mentions": {`, `"#source-20260101-x-y-0000"`, `"CreateAction"`, `"name": "plate_id"`, `"name": "u@example.org"`,
 	} {
 		if !strings.Contains(string(crate), want) {
@@ -1054,7 +1053,7 @@ func TestCrateNamesProfilesByTitleAndVersion(t *testing.T) {
 	}
 	for id, want := range map[string][2]any{
 		processRunCrate:    {"Process Run Crate", "0.6"},
-		bronzeProfileID(t): {"Bronze dataset", "0.7.0"},
+		bronzeProfileID(t): {"Bronze dataset", "0.8.0"},
 		"https://example.org/profiles/untitled/1.2": {"https://example.org/profiles/untitled/1.2", "1.2"},
 	} {
 		if got[id] != want {

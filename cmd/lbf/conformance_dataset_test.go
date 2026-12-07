@@ -442,8 +442,8 @@ func TestConformanceDatasetProfiles(t *testing.T) {
 		"missing profile":             {files: flat, args: datasetDryRun("run1", "--profile", "profiles/nope")},
 		"profiles folder itself":      {files: flat, args: datasetDryRun("run1", "--profile", "profiles")},
 		"loose profile":               {files: with(cellRun, map[string]string{"p/loose/profile.json": `{"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "https://example.org/profiles/loose/0.1.0"}`}), args: datasetDryRun("run1", "--profile", "p/loose")},
-		"untitled versioned profile":  {files: with(cellRun, map[string]string{"profiles/untitled/1.2/profile.json": `{"$id": "https://example.org/profiles/untitled/1.2", "$ref": "https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.7.0"}`}), args: datasetDryRun(append([]string{"run1", "--profile", "profiles/untitled/1.2"}, good[:4]...)...)},
-		"bronze id reused":            {files: with(cellRun, map[string]string{"p/fake/profile.json": `{"$id": "https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.7.0"}`}), args: datasetDryRun("run1", "--profile", "p/fake")},
+		"untitled versioned profile":  {files: with(cellRun, map[string]string{"profiles/untitled/1.2/profile.json": `{"$id": "https://example.org/profiles/untitled/1.2", "$ref": "https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.8.0"}`}), args: datasetDryRun(append([]string{"run1", "--profile", "profiles/untitled/1.2"}, good[:4]...)...)},
+		"bronze id reused":            {files: with(cellRun, map[string]string{"p/fake/profile.json": `{"$id": "https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.8.0"}`}), args: datasetDryRun("run1", "--profile", "p/fake")},
 		"siblings only from profiles": {files: with(cellRun, map[string]string{
 			"proj/cfg/profile.json": `{"$id": "./"}`, "proj/1.0/profile.json": `{"$id": "./"}`, "profiles/notes/profile.json": `{"$id": "notes"}`,
 			"profiles/zz/cfg/profile.json":               `{"$id": "https://example.org/profiles/minimal-silver/0.1.0", "type": "nonsense"}`,
@@ -458,7 +458,7 @@ func TestConformanceDatasetProfiles(t *testing.T) {
 	for _, id := range []string{"./", "run1/a.txt", crateName, "#uploader", "profiles/x", "https://example.org/p#part", "urn:example:p", "file:///p"} {
 		cases["profile id "+id] = conformCase{files: with(cellRun, map[string]string{"p/x/profile.json": `{"$id": "` + id + `"}`}), args: datasetDryRun("run1", "--profile", "p/x")}
 	}
-	bronze := `"https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.7.0"`
+	bronze := `"https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.8.0"`
 	for name, body := range map[string]string{
 		"type not a type":                    `"type": 5`,
 		"two keyword errors":                 `"$anchor": "1bad", "minLength": -1`,
@@ -499,8 +499,8 @@ func TestConformanceDatasetProfiles(t *testing.T) {
 		"minContains none":                   `"properties": {"conformsTo": {"minContains": 3, "contains": {"type": "number"}}}`,
 		"enum of objects":                    `"properties": {"name": {"enum": [{"a": 1}, [1]]}}`,
 		"const object":                       `"properties": {"name": {"const": {"a": 1}}}`,
-		"numbers printed":                    `"$defs": {"properties": {"properties": {"temperature": {"type": "number", "minimum": 1000000, "exclusiveMaximum": 1, "multipleOf": 0.25}}}}`,
-		"numbers grouped":                    `"$defs": {"properties": {"properties": {"temperature": {"type": "number", "minimum": 2500, "maximum": 0.0001}}}}`,
+		"numbers printed":                    `"properties": {"temperature": {"type": "number", "minimum": 1000000, "exclusiveMaximum": 1, "multipleOf": 0.25}}`,
+		"numbers grouped":                    `"properties": {"temperature": {"type": "number", "minimum": 2500, "maximum": 0.0001}}`,
 		"defs":                               `"$defs": {"n": {"type": "integer"}}, "properties": {"name": {"$ref": "#/$defs/n"}}`,
 		"anchor":                             `"$defs": {"n": {"$anchor": "num", "type": "integer"}}, "properties": {"name": {"$ref": "#num"}}`,
 		"dependentRequired":                  `"dependentRequired": {"identifier": ["zz", "yy"]}`,
@@ -541,8 +541,17 @@ func TestConformanceDatasetProfiles(t *testing.T) {
 		"dependencies schema":                `"dependencies": {"identifier": {"required": ["qq"]}}`,
 		"dependencies not an object":         `"dependencies": 5`,
 		"bad property pattern":               `"patternProperties": {"(": true}`,
-		"property rules": `"$defs": {"properties": {"required": ["plate_id", "temperature"], "properties": {
-			"plate_id": {"pattern": "^P-[0-9]{4}$"}, "temperature": {"enum": ["4C", "RT"]}, "notes": {"maxLength": 3}}}}`,
+		"property rules": `"required": ["plate_id", "temperature", "operator"], "properties": {
+			"plate_id": {"pattern": "^P-[0-9]{4}$"}, "temperature": {"enum": ["4C", "RT"]}, "notes": {"maxLength": 3}}`,
+		"property in a condition":   `"if": {"properties": {"name": {"const": "run1"}}}, "then": {"required": ["plate_id"], "properties": {"plate_id": {"pattern": "^P"}, "notes": {"type": "integer"}}}`,
+		"property in a choice":      `"anyOf": [{"required": ["nope"]}, {"properties": {"temperature": {"type": "integer"}}}], "dependentRequired": {"plate_id": ["notes", "missing_one"]}, "dependentSchemas": {"notes": {"properties": {"temperature": {"type": "string"}, "plate_id": {"minLength": 9}}}}`,
+		"property an RO-Crate word": `"properties": {"version": {"type": "string"}}`,
+		"required an RO-Crate word": `"required": ["keywords"]`,
+		"property lbf sets":         `"properties": {"source_path": {"type": "string"}}`,
+		"property not a name":       `"required": ["plate id"]`,
+		"quantity":                  `"properties": {"temperature": {"title": "Temperature", "properties": {"value": {"type": "number", "maximum": 30, "examples": [21.5]}, "unitCode": {"const": "http://qudt.org/vocab/unit/DEG_C"}, "unitText": {"const": "degC"}}}}`,
+		"quantity missing a part":   `"properties": {"temperature": {"required": ["minValue"], "properties": {"value": {"type": "number"}}}}`,
+		"undeclared property":       `"properties": {"additionalProperty": {"required": ["operator"], "properties": {"notes": {"properties": {"value": {"maxLength": 3}}, "required": ["unitText"]}}}}`,
 	} {
 		cases["schema "+name] = conformCase{
 			files: with(cellRun, map[string]string{"profiles/x/profile.json": `{"$id": "https://example.org/profiles/x/0.1.0", ` + body + `}`, "profiles/minimal-silver/profile.json": minimalSilverProfile,

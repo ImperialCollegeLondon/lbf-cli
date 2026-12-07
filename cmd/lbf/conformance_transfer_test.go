@@ -188,8 +188,9 @@ func isCratePut(r *http.Request) bool {
 	return r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/"+crateName)
 }
 
-const runProfile = `{"$id": "https://example.org/profiles/run/0.1.0", "$ref": "https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.7.0",
-  "$defs": {"properties": {"properties": {"n": {"type": "integer", "x-unitCode": "http://qudt.org/vocab/unit/NanoM", "x-unitText": "nm"}}}}}`
+const runProfile = `{"$id": "https://example.org/profiles/run/0.1.0", "$ref": "https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.8.0",
+  "properties": {"n": {"properties": {"value": {"type": "integer"}, "unitCode": {"const": "http://qudt.org/vocab/unit/NanoM"}, "unitText": {"const": "nm"}}},
+    "label": {"type": "string"}, "ratio": {"type": "number"}, "kept": {"type": "boolean"}}}`
 
 // A dataset published against runProfile, which it carries.
 func withRunProfile(files map[string]string) map[string]string {
@@ -394,7 +395,7 @@ func transferFetchCases() map[string]conformCase {
 		"round trip json":       {perms: "rlw", files: roundTripFiles, setup: published, args: fetchJSON, normalize: ids, unorderedStderr: true},
 		"download alias":        {perms: "rlw", files: roundTripFiles, setup: published, args: []string{"download", fixedID, "--sas-env", "{sas}", "--container", "{container}"}, normalize: ids, unorderedStderr: true},
 		"into a new nested out": {perms: "rlw", files: roundTripFiles, setup: published, args: []string{"fetch", fixedID, "--sas-env", "{sas}", "--container", "{container}", "--out", "a/b/../c"}, normalize: ids, unorderedStderr: true},
-		"with schemas json":     {perms: "rlw", files: withRunProfile(roundTripFiles), setup: goPublish(fixedID, "--profile", "profiles/run/0.1.0", "--property", "n=3"), args: fetchJSON, normalize: ids, unorderedStderr: true},
+		"with schemas json":     {perms: "rlw", files: withRunProfile(roundTripFiles), setup: goPublish(fixedID, "--profile", "profiles/run/0.1.0", "--property", "n=3", "--property", "label=x", "--property", "ratio=0.5", "--property", "kept=true", "--property", "free=text"), args: fetchJSON, normalize: ids, unorderedStderr: true},
 		"single file with schemas": {perms: "rlw", files: withRunProfile(map[string]string{"data/one.csv": "1"}), setup: func(t *testing.T, w *world) {
 			goOK(t, w, "publish", "data/one.csv", "--sas-env", "{sas}", "--container", "{container}", "--id", fixedID, "--profile", "profiles/run/0.1.0")
 		}, args: fetchJSON, normalize: ids, unorderedStderr: true},
@@ -872,7 +873,9 @@ func TestConformanceTransferCrateReading(t *testing.T) {
 		return `{"@id": "` + id + `", "@type": "SoftwareApplication", "name": "` + name + `", "version": "1", "url": "` + id + `"}`
 	}
 	crates := map[string]string{
-		"earlier lbf":          earlierLbfCrate,
+		"earlier lbf": earlierLbfCrate,
+		"declared properties": `{"@context": ["` + roCrateContext + `", {"label": "` + propertyTerms + `label", "n": "` + propertyTerms + `n", "gone": "` + propertyTerms + `gone", "elsewhere": "https://example.org/terms#elsewhere"}], "@graph": [` +
+			root(`, "label": "x", "n": {"@id": "#n"}, "elsewhere": "y", "additionalProperty": {"@id": "#free"}`) + `, ` + files + `, {"@id": "#n", "@type": "QuantitativeValue", "value": 3, "unitText": "nm"}, ` + pv("#free", `"free"`, `"text"`) + `]}`,
 		"plain":                crate(""),
 		"name and description": crate(`, "name": "Run 1", "description": "Cells"`),
 		"name as a list":       crate(`, "name": ["Run 1"], "description": ["a", "b"]`),

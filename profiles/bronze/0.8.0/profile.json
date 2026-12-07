@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.7.0",
+  "$id": "https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.8.0",
   "title": "Bronze dataset",
-  "description": "A dataset as landed: at least one file, and an RO-Crate 1.3 crate recording its identifier, name, description, who uploaded it, when, its licence, its properties and the profiles it conforms to. Every dataset meets this profile, and others build on it with $ref. A profile checks the crate's root as frame.json lays it out, with what the root refers to embedded and additionalProperty keyed by name; $defs/properties checks the properties a publisher gives, as one flat record.",
+  "description": "A dataset as landed: at least one file, and an RO-Crate 1.3 crate recording its identifier, name, description, who uploaded it, when, its licence, its properties and the profiles it conforms to. Every dataset meets this profile, and others build on it with $ref. A profile checks the crate's root as frame.json lays it out, with what the root refers to embedded. A property a profile names under its own properties is a term of the root, which the crate's @context defines; any other is an additionalProperty, keyed by name.",
   "type": "object",
   "required": ["identifier", "name", "description", "datePublished", "license", "creator", "conformsTo", "hasPart", "additionalProperty"],
   "properties": {
@@ -30,7 +30,7 @@
       "type": "array",
       "contains": {
         "type": "object", "required": ["@id"],
-        "properties": {"@id": {"const": "https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.7.0"}}
+        "properties": {"@id": {"const": "https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.8.0"}}
       }
     },
     "hasPart": {
@@ -43,12 +43,6 @@
         "type": "object", "required": ["value"],
         "properties": {"value": {"type": ["string", "number", "boolean"]}}
       }
-    }
-  },
-  "$defs": {
-    "properties": {
-      "type": "object",
-      "additionalProperties": {"type": ["string", "number", "boolean"]}
     }
   }
 }
