@@ -535,7 +535,7 @@ function Get-LbfProfileIds {
 
 # ---------- what a profile checks ----------
 
-# Go's profile.validate: the crate's framed root against each rule, bronze first.
+# Go's profile.validate: the crate's root, with what it refers to embedded, against each rule, bronze first.
 function Assert-LbfProfile {
     param([hashtable]$Profile, $View)
     foreach ($r in $Profile.Rules) {

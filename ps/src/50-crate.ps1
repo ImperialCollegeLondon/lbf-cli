@@ -50,7 +50,7 @@ function Get-LbfCrate {
 function Test-LbfPublication {
     param([Parameter(Mandatory)][hashtable]$Publication, [Parameter(Mandatory)][hashtable]$Target)
     $published = [DateTime]::UtcNow
-    $view = Get-LbfFramedRoot $Publication $Target $published
+    $view = Get-LbfEmbeddedRoot $Publication $Target $published
     Assert-LbfProfile $Publication.Profile $view
     Write-LbfLog "[profile] meets $([string]::Join(', ', (Get-LbfProfileIds $Publication.Profile).ToArray()))`n"
     return $published
@@ -381,60 +381,35 @@ function New-LbfCrateText {
     return $text.Replace('"' + $mark + '-files"', $rendered.Entities)
 }
 
-# The RO-Crate context's prefixes, which compaction writes an @id with.
-$script:CuriePrefixes = @(
-    @('pcdm', 'http://pcdm.org/models#'), @('bibo', 'http://purl.org/ontology/bibo/'), @('cc', 'http://creativecommons.org/ns#'),
-    @('dct', 'http://purl.org/dc/terms/'), @('foaf', 'http://xmlns.com/foaf/0.1/'), @('prof', 'http://www.w3.org/ns/dx/prof/'),
-    @('profrole', 'http://www.w3.org/ns/dx/prof/role/'), @('rdf', 'http://www.w3.org/1999/02/22-rdf-syntax-ns#'), @('rdfa', 'http://www.w3.org/ns/rdfa#'),
-    @('rdfs', 'http://www.w3.org/2000/01/rdf-schema#'), @('schema', 'http://schema.org/'), @('frapo', 'http://purl.org/cerif/frapo/'),
-    @('rel', 'https://www.w3.org/ns/iana/link-relations/relation#'), @('pav', 'http://purl.org/pav/'), @('prov', 'http://www.w3.org/ns/prov#'),
-    @('wfdesc', 'http://purl.org/ro/wfdesc#'), @('wfprov', 'http://purl.org/ro/wfprov#'), @('roterms', 'http://purl.org/ro/roterms#'),
-    @('relation', 'http://www.iana.org/assignments/relation/'), @('wf4ever', 'http://purl.org/ro/wf4ever#'), @('vann', 'http://purl.org/vocab/vann/'),
-    @('geosparql', 'http://www.opengis.net/ont/geosparql#'))
+$script:RootLists = @('hasPart', 'conformsTo', 'isBasedOn', 'mentions', 'instrument', 'object', 'hasResource')
 
-# An @id as JSON-LD compaction writes it: the shortest compact IRI a context prefix gives, if any.
-function Get-LbfCompactId {
-    param([string]$Id)
-    $best = $null
-    foreach ($pair in $script:CuriePrefixes) {
-        if ($Id.Length -gt $pair[1].Length -and $Id.StartsWith($pair[1], [StringComparison]::Ordinal)) {
-            $c = $pair[0] + ':' + $Id.Substring($pair[1].Length)
-            if ($null -eq $best -or $c.Length -lt $best.Length -or ($c.Length -eq $best.Length -and [string]::CompareOrdinal($c, $best) -lt 0)) { $best = $c }
-        }
-    }
-    if ($null -eq $best) { return $Id }
-    return $best
-}
-
-$script:FramedSets = @('hasPart', 'conformsTo', 'isBasedOn', 'mentions', 'instrument', 'object', 'hasResource')
-
-# A node as bronze's frame embeds it: what it refers to embedded in turn, except what encloses it, and additionalProperty indexed by name.
-function ConvertTo-LbfFramedNode {
+# Go's embedded: what a node refers to written inside it, except what encloses it or the crate does not hold, and additionalProperty keyed by name.
+function ConvertTo-LbfEmbeddedNode {
     param([System.Collections.IDictionary]$Node, $ById, [System.Collections.Generic.List[string]]$Stack)
     $out = New-LbfMap
     foreach ($k in @($Node.Keys)) {
         $v = $Node[$k]
-        if ($k -ceq '@id') { $out[$k] = Get-LbfCompactId $v; continue }
-        if ($k -ceq '@type') { $out[$k] = $v; continue }
+        if ($null -eq $v) { continue }
+        if ($k -ceq '@id' -or $k -ceq '@type') { $out[$k] = $v; continue }
         $items = New-Object System.Collections.Generic.List[object]
         if ($v -is [System.Collections.IList] -and $v -isnot [string]) { foreach ($x in $v) { $items.Add($x) } } else { $items.Add($v) }
-        $framed = New-Object System.Collections.Generic.List[object]
+        $values = New-Object System.Collections.Generic.List[object]
         $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
         foreach ($x in $items) {
             if ($x -is [System.Collections.IDictionary] -and (Test-LbfDictHas $x '@id')) {
                 $id = [string]$x['@id']
                 if (-not $seen.Add($id)) { continue }
-                if ($Stack.Contains($id) -or -not $ById.ContainsKey($id)) { $framed.Add((New-LbfRef (Get-LbfCompactId $id))); continue }
+                if ($Stack.Contains($id) -or -not $ById.ContainsKey($id)) { $values.Add((New-LbfRef $id)); continue }
                 $Stack.Add($id)
-                $framed.Add((ConvertTo-LbfFramedNode $ById[$id] $ById $Stack))
+                $values.Add((ConvertTo-LbfEmbeddedNode $ById[$id] $ById $Stack))
                 $Stack.RemoveAt($Stack.Count - 1)
                 continue
             }
-            $framed.Add($x)
+            $values.Add($x)
         }
         if ($k -ceq 'additionalProperty') {
             $index = New-LbfMap
-            foreach ($pv in $framed) {
+            foreach ($pv in $values) {
                 if ($pv -is [System.Collections.IDictionary] -and (Test-LbfDictHas $pv 'name')) {
                     $name = [string]$pv['name']
                     [void]$pv.Remove('name')
@@ -444,15 +419,15 @@ function ConvertTo-LbfFramedNode {
             $out[$k] = $index
             continue
         }
-        if ($script:FramedSets -ccontains $k) { $out[$k] = $framed }
-        elseif ($framed.Count -eq 1) { $out[$k] = $framed[0] }
-        else { $out[$k] = $framed }
+        if ($script:RootLists -ccontains $k) { $out[$k] = $values }
+        elseif ($values.Count -eq 1) { $out[$k] = $values[0] }
+        else { $out[$k] = $values }
     }
     return , $out
 }
 
-# Go's framedRoot: the crate's root as bronze's frame lays it out, with the published files, not the schemas, as hasPart.
-function Get-LbfFramedRoot {
+# Go's embeddedRoot: the crate's root with what it refers to written inside it, and the published files, not the schemas, as hasPart.
+function Get-LbfEmbeddedRoot {
     param([hashtable]$Publication, [hashtable]$Target, [datetime]$Published)
     $g = New-LbfCrateGraph $Publication $Target $Published
     $byId = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
@@ -464,7 +439,7 @@ function Get-LbfFramedRoot {
     }
     $stack = New-Object System.Collections.Generic.List[string]
     $stack.Add('./')
-    $view = ConvertTo-LbfFramedNode $g.Root $byId $stack
+    $view = ConvertTo-LbfEmbeddedNode $g.Root $byId $stack
     $view['hasPart'] = $parts
     return , $view
 }

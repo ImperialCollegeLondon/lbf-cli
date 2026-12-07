@@ -18,6 +18,11 @@ import (
 
 const processRunCrate = "https://w3id.org/ro/wfrun/process/0.6"
 
+const (
+	roCrateContext   = "https://w3id.org/ro/crate/1.3/context"
+	roCrate12Context = "https://w3id.org/ro/crate/1.2/context"
+)
+
 const licenseURL = "https://rightsstatements.org/vocab/InC/1.0/"
 
 // A fixed table, not the OS's, so a crate is the same wherever it is written.
@@ -68,7 +73,7 @@ func (p publication) validate(t target) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	view, err := framedRoot(crate)
+	view, err := embeddedRoot(crate)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -337,9 +342,10 @@ type crateFile struct {
 
 // A crate as stored. The crate, written last, is the record of what landed; fetch trusts it over the listing.
 type storedCrate struct {
-	raw    []byte
-	Files  []crateFile
-	stated map[string]any
+	raw     []byte
+	Files   []crateFile
+	context any
+	stated  []map[string]any
 }
 
 func readCrate(raw []byte) (storedCrate, error) {
@@ -375,15 +381,12 @@ func readCrate(raw []byte) (storedCrate, error) {
 	if len(c.Files) == 0 {
 		return storedCrate{}, fmt.Errorf("its %s lists no files", crateName)
 	}
-	// Framing time grows with the square of the entities, so what the crate states is read without its files, which refer to nothing.
-	delete(entities["./"], "hasPart")
-	var graph []any
+	c.context = doc.Context
 	for _, e := range doc.Graph {
 		if !files[refID(e)] {
-			graph = append(graph, e)
+			c.stated = append(c.stated, e)
 		}
 	}
-	c.stated = map[string]any{"@context": doc.Context, "@graph": graph}
 	return c, nil
 }
 
@@ -457,53 +460,128 @@ func (c storedCrate) differsFrom(p publication) ([]string, error) {
 	return problems, nil
 }
 
-// How lbf reads a crate back, whichever version wrote it: earlier ones record the parent as wasDerivedFrom and do not mention the run.
-var statementFrame = map[string]any{
-	"@context": []any{roCrateContext, map[string]any{
-		"additionalProperty": map[string]any{"@id": "http://schema.org/additionalProperty", "@container": "@index", "@index": "name"},
-		"isBasedOn":          map[string]any{"@id": "http://schema.org/isBasedOn", "@container": "@set"},
-		"wasDerivedFrom":     map[string]any{"@id": "http://www.w3.org/ns/prov#wasDerivedFrom", "@container": "@set"},
-		"instrument":         map[string]any{"@id": "http://schema.org/instrument", "@container": "@set"},
-		"conformsTo":         map[string]any{"@id": "http://purl.org/dc/terms/conformsTo", "@container": "@set"},
-	}},
-	"@id":      "./",
-	"@reverse": map[string]any{"result": map[string]any{}},
+// One value may be written on its own, as a list of one or as a value object.
+func statedValue(node any, key string) any {
+	m, _ := node.(map[string]any)
+	v := m[key]
+	if l, ok := v.([]any); ok && len(l) == 1 {
+		v = l[0]
+	}
+	if o, ok := v.(map[string]any); ok && len(o) == 1 {
+		if inner, ok := o["@value"]; ok {
+			v = inner
+		}
+	}
+	return v
 }
 
-// What the crate states about its dataset, leaving out lbf's own properties, and the profiles it declares.
-func (c storedCrate) statement() (provenance, []string, error) {
-	view, err := frameCrate(c.stated, statementFrame)
-	if err != nil {
-		return provenance{}, nil, err
-	}
-	obj := func(v any) map[string]any { m, _ := v.(map[string]any); return m }
-	str := func(v any, key string) string { s, _ := obj(v)[key].(string); return s }
+func statedString(node any, key string) string {
+	s, _ := statedValue(node, key).(string)
+	return s
+}
 
-	p := provenance{Name: str(view, "name"), Description: str(view, "description"), Properties: propertyValues{}}
-	for name, pv := range obj(view["additionalProperty"]) {
-		if !slices.Contains(lbfProperties, name) {
-			p.Properties[name] = valueText(obj(pv)["value"])
-		}
-	}
-	// The frame's context names no property a profile declares, so each is read by its term's URL; a quantity's value is inside it.
-	for key, v := range view {
-		if name, ok := strings.CutPrefix(key, propertyTerms); ok {
-			if quantity, ok := v.(map[string]any); ok {
-				v = quantity["value"]
+// The values of a property, each once, with a reference replaced by the entity it names.
+func referred(node map[string]any, key string, entities map[string]map[string]any) []any {
+	var out []any
+	seen := map[string]bool{}
+	for _, v := range asList(node[key]) {
+		mark := "=" + fmt.Sprint(v)
+		if _, ok := v.(map[string]any); ok {
+			id := refID(v)
+			if id == "" {
+				out = append(out, v)
+				continue
 			}
-			p.Properties[name] = valueText(v)
+			mark = "@" + id
+			if e, ok := entities[id]; ok {
+				v = e
+			}
+		}
+		if v != nil && seen[mark] {
+			continue
+		}
+		seen[mark] = true
+		out = append(out, v)
+	}
+	return out
+}
+
+// What the crate states about its dataset, leaving out lbf's own properties, and the profiles it declares; earlier versions record the parent as wasDerivedFrom and do not mention the run.
+func (c storedCrate) statement() (provenance, []string, error) {
+	p := provenance{Properties: propertyValues{}}
+	known := false
+	for _, context := range asList(c.context) {
+		if u, ok := context.(string); ok {
+			if u != roCrateContext && u != roCrate12Context {
+				return provenance{}, nil, fmt.Errorf("the crate uses the context %s, but lbf reads only the RO-Crate 1.2 and 1.3 contexts of the crates it writes; this crate was not written by lbf", u)
+			}
+			known = true
 		}
 	}
-	for _, parent := range slices.Concat(asList(view["isBasedOn"]), asList(view["wasDerivedFrom"])) {
-		p.DerivedFrom = str(parent, "identifier")
+	if !known {
+		return p, nil, nil
 	}
-	for _, run := range asList(obj(view["@reverse"])["result"]) {
-		for _, in := range asList(obj(run)["instrument"]) {
-			p.Instruments = append(p.Instruments, instrument{str(in, "name"), str(in, "version"), str(in, "url")})
+	entities := map[string]map[string]any{}
+	for _, e := range c.stated {
+		if id, ok := e["@id"].(string); ok {
+			entities[id] = e
+		}
+	}
+	root := entities["./"]
+
+	p.Name, p.Description = statedString(root, "name"), statedString(root, "description")
+	byName := map[string]map[string]any{}
+	for _, v := range referred(root, "additionalProperty", entities) {
+		pv, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		name := statedString(pv, "name")
+		if _, named := pv["name"]; !named {
+			name = "@none"
+		}
+		// A name given twice names neither value.
+		if _, twice := byName[name]; twice {
+			pv = nil
+		}
+		byName[name] = pv
+	}
+	for name, pv := range byName {
+		if !slices.Contains(lbfProperties, name) {
+			p.Properties[name] = valueText(statedValue(pv, "value"))
+		}
+	}
+	// A property a profile declares is the root's value under the name the crate's own @context maps to its term; a quantity's value is inside it.
+	for _, context := range asList(c.context) {
+		local, _ := context.(map[string]any)
+		for key, term := range local {
+			iri, _ := term.(string)
+			name, declared := strings.CutPrefix(iri, propertyTerms)
+			if _, given := root[key]; !declared || !given {
+				continue
+			}
+			node := map[string]any{"value": root[key]}
+			for _, v := range referred(root, key, entities) {
+				if quantity, ok := v.(map[string]any); ok {
+					node = quantity
+				}
+			}
+			p.Properties[name] = valueText(statedValue(node, "value"))
+		}
+	}
+	for _, parent := range slices.Concat(referred(root, "isBasedOn", entities), referred(root, "wasDerivedFrom", entities)) {
+		p.DerivedFrom = statedString(parent, "identifier")
+	}
+	for _, run := range c.stated {
+		if !slices.ContainsFunc(asList(run["result"]), func(r any) bool { return refID(r) == "./" }) {
+			continue
+		}
+		for _, in := range referred(run, "instrument", entities) {
+			p.Instruments = append(p.Instruments, instrument{statedString(in, "name"), statedString(in, "version"), statedString(in, "url")})
 		}
 	}
 	// What lbf wrote when the publisher gave nothing, this version or an earlier one, is not what they stated.
-	id, source := str(view, "identifier"), str(obj(view["additionalProperty"])["source_path"], "value")
+	id, source := statedString(root, "identifier"), statedString(byName["source_path"], "value")
 	if p.Name == id || p.Name == defaultName(source) {
 		p.Name = ""
 	}
@@ -511,10 +589,92 @@ func (c storedCrate) statement() (provenance, []string, error) {
 		p.Description = ""
 	}
 	var conformsTo []string
-	for _, prof := range asList(view["conformsTo"]) {
-		conformsTo = append(conformsTo, str(prof, "@id"))
+	for _, prof := range referred(root, "conformsTo", entities) {
+		conformsTo = append(conformsTo, refID(prof))
 	}
 	return p, conformsTo, nil
+}
+
+// Always lists in what profiles check, however many values the crate gives.
+var rootLists = []string{"hasPart", "conformsTo", "isBasedOn", "mentions", "instrument", "object", "hasResource"}
+
+// What profiles check: the crate's root with what it refers to written inside it, the published files, not the schemas, as hasPart, and additionalProperty keyed by name.
+func embeddedRoot(crate []byte) (map[string]any, error) {
+	var doc struct {
+		Graph []map[string]any `json:"@graph"`
+	}
+	if err := json.Unmarshal(crate, &doc); err != nil {
+		return nil, err
+	}
+	entities := map[string]map[string]any{}
+	for _, e := range doc.Graph {
+		entities[refID(e)] = e
+	}
+	root := entities["./"]
+	var parts []any
+	for _, part := range asList(root["hasPart"]) {
+		if id := refID(part); !isProfileFile(id) {
+			parts = append(parts, entities[id])
+		}
+	}
+	// A published file stays a reference wherever else the crate refers to it.
+	for _, part := range parts {
+		delete(entities, refID(part))
+	}
+	view := embedded(root, entities, []string{"./"})
+	view["hasPart"] = parts
+	return view, nil
+}
+
+func isProfileFile(rel string) bool { return strings.HasPrefix(rel, profilesDir+"/") }
+
+// An entity already being written, or one the crate does not hold, stays a reference.
+func embedded(node map[string]any, entities map[string]map[string]any, within []string) map[string]any {
+	out := map[string]any{}
+	for key, v := range node {
+		if v == nil {
+			continue
+		}
+		if key == "@id" || key == "@type" {
+			out[key] = v
+			continue
+		}
+		values := []any{}
+		seen := map[string]bool{}
+		for _, x := range asList(v) {
+			id := refID(x)
+			target, held := entities[id]
+			switch {
+			case id == "":
+				values = append(values, x)
+			case seen[id]:
+			case !held || slices.Contains(within, id):
+				values = append(values, map[string]any{"@id": id})
+			default:
+				values = append(values, embedded(target, entities, append(within, id)))
+			}
+			seen[id] = true
+		}
+		switch {
+		case key == "additionalProperty":
+			byName := map[string]any{}
+			for _, x := range values {
+				if pv, ok := x.(map[string]any); ok {
+					if name, ok := pv["name"].(string); ok {
+						pv = maps.Clone(pv)
+						delete(pv, "name")
+						byName[name] = pv
+					}
+				}
+			}
+			out[key] = byName
+		case slices.Contains(rootLists, key) || len(values) != 1:
+			out[key] = values
+		default:
+			out[key] = values[0]
+		}
+	}
+	return out
 }
 
 // Percent-encodes like Python's urllib.parse.quote, as ro-crate-py does.

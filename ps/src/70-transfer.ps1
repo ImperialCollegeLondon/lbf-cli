@@ -5,7 +5,6 @@ $script:MaxBlocks = 50000
 $script:CrateName = 'ro-crate-metadata.json'
 $script:RoCrateContexts = @('https://w3id.org/ro/crate/1.3/context', 'https://w3id.org/ro/crate/1.2/context')
 $script:LbfOwnProperties = @('subscription_name', 'subscription_id', 'source_path')
-$script:CrateFrameBase = 'https://crate.invalid/'
 $script:XferRandom = [System.Security.Cryptography.RandomNumberGenerator]::Create()
 $script:SasEnvKeys = @('AZURE_ACCOUNT', 'AZURE_CONTAINER', 'AZURE_SAS', 'AZURE_SAS_EXPIRY', 'AZURE_SAS_PERMISSIONS', 'USER_IDENTITY', 'SUBSCRIPTION_NAME', 'SUBSCRIPTION_ID')
 
@@ -295,7 +294,7 @@ function Get-LbfCrateDifferences {
     return , $problems.ToArray()
 }
 
-# Compaction drops a list of one and a value object's wrapper, so a stated string may arrive either way.
+# Go's statedString: one value may be written on its own, as a list of one or as a value object.
 function Get-LbfStatedString {
     param($Node, [string]$Key)
     if (-not ($Node -is [System.Collections.IDictionary]) -or -not $Node.Contains($Key)) { return '' }
@@ -306,7 +305,7 @@ function Get-LbfStatedString {
     return ''
 }
 
-# The values of a property as JSON-LD sees them: duplicates merged, references resolved to the entities they name.
+# Go's referred: the values of a property, each once, with a reference replaced by the entity it names.
 function Get-LbfStatedNodes {
     param($Node, [string]$Key, $Entities)
     $out = New-Object System.Collections.Generic.List[object]
@@ -329,7 +328,7 @@ function Get-LbfStatedNodes {
     return , $out
 }
 
-# Go's valueText of a PropertyValue's value as framing reads it, numbers as float64.
+# Go's valueText of a PropertyValue's value, numbers as float64.
 function Get-LbfStatedValueText {
     param($Node)
     if (-not ($Node -is [System.Collections.IDictionary]) -or -not $Node.Contains('value')) { return '' }
@@ -340,18 +339,14 @@ function Get-LbfStatedValueText {
     return Get-LbfValueText $v
 }
 
-# Go refuses a crate whose context it cannot load, since lbf reads only the contexts of the crates it writes.
+# Go's statement refuses a crate of another context, since lbf reads only the contexts of the crates it writes.
 function Test-LbfCrateContext {
     param($Context)
     $known = $false
     foreach ($c in (Get-LbfJsonList $Context)) {
         if ($c -is [string]) {
-            $uri = $c
-            if (-not [Uri]::IsWellFormedUriString($uri, [UriKind]::Absolute)) {
-                try { $uri = (New-Object Uri ((New-Object Uri $script:CrateFrameBase), $c)).AbsoluteUri } catch { }
-            }
-            if (-not (Test-LbfIn $uri $script:RoCrateContexts)) {
-                throw (New-LbfError "framing the crate: loading remote context failed: dereferencing a URL did not result in a valid JSON-LD context ($uri): loading document failed: the crate uses the context $uri, but lbf reads only the RO-Crate 1.2 and 1.3 contexts of the crates it writes; this crate was not written by lbf")
+            if (-not (Test-LbfIn $c $script:RoCrateContexts)) {
+                throw (New-LbfError "the crate uses the context $c, but lbf reads only the RO-Crate 1.2 and 1.3 contexts of the crates it writes; this crate was not written by lbf")
             }
             $known = $true
         }
@@ -359,7 +354,7 @@ function Test-LbfCrateContext {
     return $known
 }
 
-# Go's storedCrate.statement, reading the graph by @id as framing it would: Provenance and ConformsTo.
+# Go's storedCrate.statement: Provenance and ConformsTo.
 function Get-LbfCrateStatement {
     param([Parameter(Mandatory)][hashtable]$Crate)
     $known = Test-LbfCrateContext $Crate.Context
