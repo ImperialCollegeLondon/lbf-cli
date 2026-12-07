@@ -774,7 +774,7 @@ func checkProfile(dir string) (*profile, []string, error) {
 		for _, ex := range examples {
 			written := ex
 			if quantity {
-				q := map[string]any{"value": ex}
+				q := map[string]any{"@id": "#" + fileID(name), "@type": "QuantitativeValue", "value": ex}
 				if hasCode {
 					q["unitCode"] = code
 				}

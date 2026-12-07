@@ -44,10 +44,13 @@ const roughProfile = `{
     "c": {"title": "C", "description": "c", "properties": {"value": {"type": "number", "examples": [1]}, "unitCode": {"const": "nm"}}},
     "d": {"type": "object", "title": "D", "description": "d", "examples": [{}]},
     "f": {"$ref": "#/$defs/count"},
-    "g": {"$ref": "#/$defs/length"}
+    "g": {"$ref": "#/$defs/length"},
+    "h": {"$ref": "#/$defs/strict"}
   },
   "allOf": [{"properties": {"f": {"title": "F", "description": "f", "examples": [2]}}}],
-  "$defs": {"count": {"type": "integer"}, "length": {"title": "G", "description": "g", "properties": {"value": {"type": "integer", "minimum": 200, "examples": [5]}}}}
+  "$defs": {"count": {"type": "integer"}, "length": {"title": "G", "description": "g", "properties": {"value": {"type": "integer", "minimum": 200, "examples": [5]}}},
+    "strict": {"title": "H", "description": "h", "required": ["@type", "value"], "additionalProperties": false,
+      "properties": {"@id": true, "@type": {"const": "QuantitativeValue"}, "value": {"type": "integer", "examples": [450]}}}}
 }`
 
 func plateRead(t *testing.T) string {
@@ -287,7 +290,7 @@ func TestProfilesCheck(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "profile.json"), roughProfile)
 	_, problems, err = checkProfile(dir)
 	must(t, err)
-	if slices.ContainsFunc(problems, func(p string) bool { return strings.HasPrefix(p, "property f") }) {
+	if slices.ContainsFunc(problems, func(p string) bool { return strings.HasPrefix(p, "property f") || strings.HasPrefix(p, "property h") }) {
 		t.Errorf("a property described across schemas is reported:\n%s", strings.Join(problems, "\n"))
 	}
 	for _, want := range []string{

@@ -914,6 +914,8 @@ function Invoke-LbfProfileCheck {
                 $written = $ex
                 if ($null -ne $v) {
                     $written = New-LbfOrdered
+                    $written['@id'] = '#' + (Get-LbfFileId $name)
+                    $written['@type'] = 'QuantitativeValue'
                     $written['value'] = $ex
                     if ($hasCode) { $written['unitCode'] = $unitCode['const'] }
                     if ($hasText) { $written['unitText'] = $unitText['const'] }
