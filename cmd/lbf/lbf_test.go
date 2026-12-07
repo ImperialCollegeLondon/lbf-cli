@@ -446,7 +446,7 @@ func TestProfileChecksDataAndCrate(t *testing.T) {
 	}
 	for _, want := range []string{
 		"/profiles/bronze/0.8.0", "/profiles/minimal-silver/0.1.0", "/profiles/cell-painting/0.1.0", processRunCrate,
-		`"isBasedOn": {`, `"mentions": {`, `"#source-20260101-x-y-0000"`, `"CreateAction"`, `"name": "plate_id"`, `"name": "u@example.org"`,
+		`"isBasedOn": {`, `"mentions": {`, `"#source-20260101-x-y-0000"`, `"CreateAction"`, `"plate_id": "P001"`, `"name": "u@example.org"`,
 	} {
 		if !strings.Contains(string(crate), want) {
 			t.Errorf("crate missing %s", want)

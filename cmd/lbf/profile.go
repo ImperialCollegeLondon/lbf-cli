@@ -40,7 +40,7 @@ const profilesDir = "ro-crate-profiles"
 const propertyTerms = "https://github.com/ImperialCollegeLondon/lbf-cli/blob/main/docs/properties.md#"
 
 // A declared property's name is a key of the crate's root and the end of its term's URL.
-var propertyName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
+var propertyName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
 type rule struct {
 	id, title, parent string
@@ -136,10 +136,8 @@ func loadProfile(dir string) (*profile, error) {
 		}
 		r := rule{id: id, title: sch.Title, parent: parents[id], raw: docs[id], schema: sch, compiler: c}
 		r.name, r.version, _ = nameAndVersion(id)
-		for _, name := range slices.Sorted(maps.Keys(declared(docs[id]))) {
-			if err := propertyNameProblem(name); err != nil {
-				return nil, fmt.Errorf("profile %s (%s): %w", id, paths[id], err)
-			}
+		if err := declarationProblem(docs[id]); err != nil {
+			return nil, fmt.Errorf("profile %s (%s): %w", id, paths[id], err)
 		}
 		p.rules = append(p.rules, r)
 	}
@@ -166,30 +164,31 @@ func rootTerm(name string) bool {
 	return flag || set || strings.HasPrefix(name, "@")
 }
 
-// The properties a profile declares, each with its schema: every name it gives at the crate's root that lbf does not write there.
-func declared(raw []byte) map[string]any {
+// The properties a profile declares, each with the schemas it gives it: every name it gives at the crate's root that lbf does not write there.
+func declared(raw []byte) map[string][]any {
 	var doc any
 	_ = json.Unmarshal(raw, &doc)
-	out := map[string]any{}
-	declare(doc, out)
+	out := map[string][]any{}
+	declare(doc, doc, out, nil)
 	return out
 }
 
-// What a schema names of the object it checks, itself and then in each subschema that checks the same object; the first schema given for a name is kept.
-func declare(schema any, out map[string]any) {
+// What a schema names of the object it checks: itself, then each subschema that checks the same object, then what it refers to within the profile.
+func declare(doc, schema any, out map[string][]any, followed []string) {
 	s, ok := schema.(map[string]any)
 	if !ok {
 		return
 	}
 	add := func(name, sub any) {
-		if name, ok := name.(string); ok && !rootTerm(name) && out[name] == nil {
-			out[name] = sub
+		if name, ok := name.(string); ok && !rootTerm(name) {
+			out[name] = append(out[name], sub)
 		}
 	}
 	object := func(key string) map[string]any { m, _ := s[key].(map[string]any); return m }
 	list := func(v any) []any { l, _ := v.([]any); return l }
-	for name, sub := range object("properties") {
-		add(name, sub)
+	fields := object("properties")
+	for _, name := range slices.Sorted(maps.Keys(fields)) {
+		add(name, fields[name])
 	}
 	for _, name := range list(s["required"]) {
 		add(name, nil)
@@ -202,17 +201,39 @@ func declare(schema any, out map[string]any) {
 	}
 	for _, key := range []string{"allOf", "anyOf", "oneOf"} {
 		for _, sub := range list(s[key]) {
-			declare(sub, out)
+			declare(doc, sub, out, followed)
 		}
 	}
 	for _, key := range []string{"if", "then", "else", "not"} {
-		declare(s[key], out)
+		declare(doc, s[key], out, followed)
 	}
 	dependent := object("dependentSchemas")
 	for _, name := range slices.Sorted(maps.Keys(dependent)) {
 		add(name, nil)
-		declare(dependent[name], out)
+		declare(doc, dependent[name], out, followed)
 	}
+	if ref, _ := s["$ref"].(string); strings.HasPrefix(ref, "#/") && !slices.Contains(followed, ref) {
+		declare(doc, atPointer(doc, ref[1:]), out, append(followed, ref))
+	}
+}
+
+func atPointer(doc any, pointer string) any {
+	for _, token := range strings.Split(pointer, "/")[1:] {
+		token = strings.NewReplacer("~1", "/", "~0", "~").Replace(token)
+		switch v := doc.(type) {
+		case map[string]any:
+			doc = v[token]
+		case []any:
+			i, err := strconv.Atoi(token)
+			if err != nil || i < 0 || i >= len(v) {
+				return nil
+			}
+			doc = v[i]
+		default:
+			return nil
+		}
+	}
+	return doc
 }
 
 // The words the RO-Crate context defines, whose meaning a property cannot take over.
@@ -224,15 +245,22 @@ var roCrateTerms = sync.OnceValue(func() map[string]any {
 	return doc.Context
 })
 
-// Why a name a profile declares cannot be a property's, if it cannot.
-func propertyNameProblem(name string) error {
-	switch _, taken := roCrateTerms()[name]; {
-	case slices.Contains(lbfProperties, name):
-		return fmt.Errorf("%s is a property lbf sets itself, which a profile checks under additionalProperty", name)
-	case taken:
-		return fmt.Errorf("%s is RO-Crate's own word, which lbf does not write on a dataset, so no dataset could meet this; to declare a property, give it another name", name)
-	case !propertyName.MatchString(name):
-		return fmt.Errorf(`property %q cannot be a name in the crate; use letters, digits, "_", "-" and "."`, name)
+// Why lbf cannot write what a profile declares, if it cannot.
+func declarationProblem(raw []byte) error {
+	var doc map[string]any
+	_ = json.Unmarshal(raw, &doc)
+	if defs, _ := doc["$defs"].(map[string]any); defs["properties"] != nil {
+		return errors.New("$defs/properties is where bronze 0.7.0 looked for properties, and nothing checks it now; move each property to the profile's own properties")
+	}
+	for _, name := range slices.Sorted(maps.Keys(declared(raw))) {
+		switch _, taken := roCrateTerms()[name]; {
+		case slices.Contains(lbfProperties, name):
+			return fmt.Errorf("%s is a property lbf sets itself, which a profile checks under additionalProperty", name)
+		case taken:
+			return fmt.Errorf("%s is RO-Crate's own word, which lbf does not write on a dataset and a property cannot take; give the property another name", name)
+		case !propertyName.MatchString(name):
+			return fmt.Errorf(`property %q cannot be a name in the crate; use letters, digits, "_", "-" and "."`, name)
+		}
 	}
 	return nil
 }
@@ -542,8 +570,12 @@ func (p *profile) propertyKinds() map[string]propertyKind {
 		return kinds
 	}
 	for _, r := range p.rules {
-		for name, schema := range declared(r.raw) {
-			kinds[name] = kindOf(schema).over(kinds[name])
+		for name, schemas := range declared(r.raw) {
+			var kind propertyKind
+			for _, schema := range schemas {
+				kind = kind.over(kindOf(schema))
+			}
+			kinds[name] = kind.over(kinds[name])
 		}
 	}
 	return kinds
@@ -562,7 +594,7 @@ func kindOf(s any) propertyKind {
 	k.title, _ = m["title"].(string)
 	k.description, _ = m["description"].(string)
 	parts, _ := m["properties"].(map[string]any)
-	if value, ok := parts["value"]; ok {
+	if value, ok := parts["value"].(map[string]any); ok {
 		k.quantity, k.typ = true, kindOf(value).typ
 		k.unitCode, k.unitText = constText(parts["unitCode"]), constText(parts["unitText"])
 	}
@@ -657,13 +689,18 @@ func checkProfile(dir string) (*profile, []string, error) {
 		return nil, nil, err
 	}
 	problems := unknownKeywords(doc, "")
-	if defs, _ := doc["$defs"].(map[string]any); defs["properties"] != nil {
-		problems = append(problems, "/$defs/properties: lbf checks properties in the crate, where a profile declares them, so nothing checks this; move each property to the profile's own properties")
-	}
 	required, _ := doc["required"].([]any)
+	inherited := (&profile{rules: prof.rules[:len(prof.rules)-1]}).propertyKinds()
 	fields := declared(target.raw)
 	for _, name := range slices.Sorted(maps.Keys(fields)) {
-		field, _ := fields[name].(map[string]any)
+		schemas := slices.DeleteFunc(fields[name], func(schema any) bool { return schema == nil })
+		if _, described := inherited[name]; described && len(schemas) == 0 {
+			continue
+		}
+		var field map[string]any
+		if len(schemas) > 0 {
+			field, _ = schemas[0].(map[string]any)
+		}
 		parts, _ := field["properties"].(map[string]any)
 		value, at := field, "#/properties/"+name
 		if v, ok := parts["value"].(map[string]any); ok {

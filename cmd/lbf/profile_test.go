@@ -43,8 +43,7 @@ const roughProfile = `{
     "b": {"type": "string", "default": "x", "minLength": 3, "examples": ["xy"]},
     "c": {"title": "C", "description": "c", "properties": {"value": {"type": "number", "examples": [1]}, "unitCode": {"const": "nm"}}},
     "d": {"type": "object", "title": "D", "description": "d", "examples": [{}]}
-  },
-  "$defs": {"properties": {"required": ["a"]}}
+  }
 }`
 
 func plateRead(t *testing.T) string {
@@ -139,6 +138,13 @@ func TestTypedPropertiesCarryTheirUnits(t *testing.T) {
 	must(t, err)
 	if stated.Properties["wavelength_nm"] != "450" || stated.Properties["lidded"] != "false" {
 		t.Errorf("read back as %v", stated.Properties)
+	}
+}
+
+func TestDeclaredFollowsRefsWithinTheProfileOnce(t *testing.T) {
+	got := declared([]byte(`{"allOf": [{"$ref": "#/$defs/a"}], "$defs": {"a": {"required": ["plate_id"], "$ref": "#/$defs/b"}, "b": {"properties": {"well": {"type": "string"}}, "$ref": "#/$defs/a"}}}`))
+	if len(got) != 2 || got["plate_id"] == nil || len(got["well"]) != 1 {
+		t.Fatalf("declared %v", got)
 	}
 }
 
@@ -270,7 +276,6 @@ func TestProfilesCheck(t *testing.T) {
 	must(t, err)
 	for _, want := range []string{
 		"/: titel is not a JSON Schema keyword, so nothing checks it; did you mean title?",
-		"/$defs/properties: lbf checks properties in the crate",
 		`property a has no type; give "string", "integer", "number" or "boolean", or a list of choices`,
 		"property b has no title, which a form shows as its label",
 		"property b is required, so a default would answer for whoever publishes; leave it out",

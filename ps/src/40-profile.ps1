@@ -4,7 +4,7 @@ $script:ProfileSlug = New-Object System.Text.RegularExpressions.Regex ('\A[a-z0-
 $script:ProfilesDir = 'ro-crate-profiles'
 # Where the properties profiles declare are terms, which a crate's @context maps their names to.
 $script:PropertyTerms = 'https://github.com/ImperialCollegeLondon/lbf-cli/blob/main/docs/properties.md#'
-$script:PropertyName = New-Object System.Text.RegularExpressions.Regex ('\A[A-Za-z0-9_][A-Za-z0-9_.-]*\z')
+$script:PropertyName = New-Object System.Text.RegularExpressions.Regex ('\A[A-Za-z0-9_.-]+\z')
 $script:ProcessRunCrate = 'https://w3id.org/ro/wfrun/process/0.6'
 $script:Draft202012 = 'https://json-schema.org/draft/2020-12/schema'
 $script:MetaSchemaDocs = @'
@@ -275,10 +275,8 @@ function Get-LbfProfile {
         $parent = $null
         if (-not $parents.TryGetValue($rid, [ref]$parent) -or $null -eq $parent) { $parent = '' }
         $nv = Get-LbfNameAndVersion $rid
-        foreach ($name in (Get-LbfSortedUtf8 @((Get-LbfDeclared $doc).Keys | ForEach-Object { [string]$_ }))) {
-            $problem = Get-LbfPropertyNameProblem $name
-            if ($null -ne $problem) { throw (New-LbfError "profile $rid (${p}): $problem") }
-        }
+        $problem = Get-LbfDeclarationProblem $doc
+        if ($null -ne $problem) { throw (New-LbfError "profile $rid (${p}): $problem") }
         $rules.Add(@{ ID = $rid; Title = $title; Parent = $parent; Name = $nv[0]; Version = $nv[1]; Raw = [byte[]]$raws[$rid]; Doc = $doc
                 Schema = $sch; Compiler = $compiler })
     }
@@ -304,21 +302,23 @@ function Test-LbfRootTerm {
     return (Get-LbfRootFlag $Name).Length -ne 0 -or (Test-LbfLbfSets $Name) -or $Name.StartsWith('@', [StringComparison]::Ordinal)
 }
 
-# Go's declared: the properties a profile declares, each with its schema or $null.
+# Go's declared: the properties a profile declares, each with the list of schemas it gives it.
 function Get-LbfDeclared {
     param($Doc)
     $out = New-LbfOrdered
-    Add-LbfDeclared $Doc $out
+    Add-LbfDeclared $Doc $Doc $out @()
     return , $out
 }
 
-# Go's declare: what a schema names of the object it checks, itself and then in each subschema that checks the same object; the first schema given for a name is kept.
+# Go's declare: what a schema names of the object it checks: itself, then each subschema that checks the same object, then what it refers to within the profile.
 function Add-LbfDeclared {
-    param($Schema, $Out)
+    param($Doc, $Schema, $Out, [string[]]$Followed)
     if ((Get-LbfJsonTypeName $Schema) -ne 'object') { return }
     $add = {
         param($name, $sub)
-        if ($name -is [string] -and -not (Test-LbfRootTerm $name) -and (-not $Out.Contains($name) -or $null -eq $Out[$name])) { $Out[$name] = $sub }
+        if (-not ($name -is [string]) -or (Test-LbfRootTerm $name)) { return }
+        if (-not $Out.Contains($name)) { $Out[$name] = New-Object System.Collections.Generic.List[object] }
+        $Out[$name].Add($sub)
     }
     $list = { param($v) if ((Get-LbfJsonTypeName $v) -eq 'array') { return , @($v) } return , @() }
     $fields = Get-LbfObjectAt $Schema 'properties'
@@ -332,32 +332,46 @@ function Add-LbfDeclared {
         }
     }
     foreach ($key in @('allOf', 'anyOf', 'oneOf')) {
-        if ($Schema.Contains($key)) { foreach ($sub in (& $list $Schema[$key])) { Add-LbfDeclared $sub $Out } }
+        if ($Schema.Contains($key)) { foreach ($sub in (& $list $Schema[$key])) { Add-LbfDeclared $Doc $sub $Out $Followed } }
     }
     foreach ($key in @('if', 'then', 'else', 'not')) {
-        if ($Schema.Contains($key)) { Add-LbfDeclared $Schema[$key] $Out }
+        if ($Schema.Contains($key)) { Add-LbfDeclared $Doc $Schema[$key] $Out $Followed }
     }
     $dependent = Get-LbfObjectAt $Schema 'dependentSchemas'
     if ($null -ne $dependent) {
         foreach ($name in (Get-LbfSortedUtf8 @($dependent.Keys | ForEach-Object { [string]$_ }))) {
             & $add $name $null
-            Add-LbfDeclared $dependent[$name] $Out
+            Add-LbfDeclared $Doc $dependent[$name] $Out $Followed
+        }
+    }
+    if ($Schema.Contains('$ref') -and $Schema['$ref'] -is [string]) {
+        $ref = $Schema['$ref']
+        if ($ref.StartsWith('#/', [StringComparison]::Ordinal) -and -not ($Followed -ccontains $ref)) {
+            $target = $null
+            try { $target = Get-LbfJsonAtPointer $Doc $ref.Substring(1) $ref } catch { $target = $null }
+            Add-LbfDeclared $Doc $target $Out ($Followed + $ref)
         }
     }
 }
 
 $script:RoCrateTerms = $null
 
-# Go's propertyNameProblem: why a name a profile declares cannot be a property's, or $null.
-function Get-LbfPropertyNameProblem {
-    param([string]$Name)
+# Go's declarationProblem: why lbf cannot write what a profile declares, or $null.
+function Get-LbfDeclarationProblem {
+    param($Doc)
+    $defs = Get-LbfObjectAt $Doc '$defs'
+    if ($null -ne $defs -and $defs.Contains('properties') -and $null -ne $defs['properties']) {
+        return "`$defs/properties is where bronze 0.7.0 looked for properties, and nothing checks it now; move each property to the profile's own properties"
+    }
     if ($null -eq $script:RoCrateTerms) {
         $script:RoCrateTerms = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
         foreach ($term in $script:EmbeddedRoCrateTerms.Split([char]"`n")) { [void]$script:RoCrateTerms.Add($term) }
     }
-    if (Test-LbfIn $Name $script:LbfProperties) { return "$Name is a property lbf sets itself, which a profile checks under additionalProperty" }
-    if ($script:RoCrateTerms.Contains($Name)) { return "$Name is RO-Crate's own word, which lbf does not write on a dataset, so no dataset could meet this; to declare a property, give it another name" }
-    if (-not $script:PropertyName.IsMatch($Name)) { return "property $(Format-LbfQuote $Name) cannot be a name in the crate; use letters, digits, `"_`", `"-`" and `".`"" }
+    foreach ($name in (Get-LbfSortedUtf8 @((Get-LbfDeclared $Doc).Keys | ForEach-Object { [string]$_ }))) {
+        if (Test-LbfIn $name $script:LbfProperties) { return "$name is a property lbf sets itself, which a profile checks under additionalProperty" }
+        if ($script:RoCrateTerms.Contains($name)) { return "$name is RO-Crate's own word, which lbf does not write on a dataset and a property cannot take; give the property another name" }
+        if (-not $script:PropertyName.IsMatch($name)) { return "property $(Format-LbfQuote $name) cannot be a name in the crate; use letters, digits, `"_`", `"-`" and `".`"" }
+    }
     return $null
 }
 
@@ -694,9 +708,11 @@ function Get-LbfPropertyKinds {
     foreach ($r in $Profile.Rules) {
         $declared = Get-LbfDeclared $r.Doc
         foreach ($name in @($declared.Keys)) {
+            $kind = Get-LbfKindOf $null
+            foreach ($schema in $declared[$name]) { $kind = Get-LbfKindOver $kind (Get-LbfKindOf $schema) }
             $have = $null
             if (-not $kinds.TryGetValue($name, [ref]$have)) { $have = Get-LbfKindOf $null }
-            $kinds[$name] = Get-LbfKindOver (Get-LbfKindOf $declared[$name]) $have
+            $kinds[$name] = Get-LbfKindOver $kind $have
         }
     }
     return , $kinds
@@ -723,9 +739,10 @@ function Get-LbfKindOf {
         if ($S.Contains($pair[0]) -and $S[$pair[0]] -is [string]) { $k[$pair[1]] = $S[$pair[0]] }
     }
     $parts = Get-LbfObjectAt $S 'properties'
-    if ($null -ne $parts -and $parts.Contains('value')) {
+    $value = Get-LbfObjectAt $parts 'value'
+    if ($null -ne $value) {
         $k.Quantity = $true
-        $k.Type = (Get-LbfKindOf $parts['value']).Type
+        $k.Type = (Get-LbfKindOf $value).Type
         $k.UnitCode = Get-LbfConstText $parts 'unitCode'
         $k.UnitText = Get-LbfConstText $parts 'unitText'
     }
@@ -813,15 +830,16 @@ function Invoke-LbfProfileCheck {
     $problems = New-Object System.Collections.Generic.List[string]
     if ((Get-LbfJsonTypeName $doc) -ne 'object') { return @{ Profile = $prof; Problems = $problems } }
     foreach ($p in (Get-LbfUnknownKeywords $doc '')) { $problems.Add($p) }
-    $defs = Get-LbfObjectAt $doc '$defs'
-    if ($null -ne $defs -and $defs.Contains('properties') -and $null -ne $defs['properties']) {
-        $problems.Add("/`$defs/properties: lbf checks properties in the crate, where a profile declares them, so nothing checks this; move each property to the profile's own properties")
-    }
     $required = @()
     if ($doc.Contains('required') -and (Get-LbfJsonTypeName $doc['required']) -eq 'array') { $required = @($doc['required']) }
+    $inherited = Get-LbfPropertyKinds @{ Rules = $prof.Rules.GetRange(0, $prof.Rules.Count - 1) }
     $fields = Get-LbfDeclared $doc
     foreach ($name in (Get-LbfSortedUtf8 @($fields.Keys | ForEach-Object { [string]$_ }))) {
-        $field = Get-LbfObjectAt $fields $name
+        $schemas = New-Object System.Collections.Generic.List[object]
+        foreach ($schema in $fields[$name]) { if ($null -ne $schema) { $schemas.Add($schema) } }
+        if ($inherited.ContainsKey($name) -and $schemas.Count -eq 0) { continue }
+        $field = $null
+        if ($schemas.Count -gt 0 -and (Get-LbfJsonTypeName $schemas[0]) -eq 'object') { $field = $schemas[0] }
         if ($null -eq $field) { $field = New-LbfOrdered }
         $parts = Get-LbfObjectAt $field 'properties'
         $value = $field

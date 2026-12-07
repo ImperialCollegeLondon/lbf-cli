@@ -183,7 +183,7 @@ function Assert-LbfProvenance {
     $props.Keys.CopyTo($names, 0)
     [Array]::Sort($names, [StringComparer]::Ordinal)
     foreach ($k in $names) {
-        if ((Test-LbfIn $k 'uploader', 'blob-location', 'run') -or $k.StartsWith('source-', [StringComparison]::Ordinal) -or $k.StartsWith('@', [StringComparison]::Ordinal)) {
+        if ((Test-LbfIn $k 'uploader', 'blob-location', 'run') -or $k.StartsWith('source-', [StringComparison]::Ordinal) -or $k.StartsWith('profile-', [StringComparison]::Ordinal) -or $k.StartsWith('@', [StringComparison]::Ordinal)) {
             throw (New-LbfError "property $(Format-LbfQuote $k) would clash with an entity or keyword in the crate; choose another name")
         }
     }

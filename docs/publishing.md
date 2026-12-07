@@ -113,9 +113,10 @@ dataset does not meet profile Plate read (https://example.org/profiles/plate-rea
 
 `lbf profiles check <dir>` finds what nothing would check or no publisher could
 give well: keywords that are not JSON Schema's, properties without a type,
-title, description or examples, examples that break their own rules, a unit
-without its URL, and a `$defs/properties` left from bronze 0.7.0, which nothing
-checks now. Run it before anyone publishes against a profile.
+title, description or examples, examples that break their own rules, and a
+unit without its URL. Run it before anyone publishes against a profile. A
+profile that still has bronze 0.7.0's `$defs/properties` is refused, since
+nothing would check it.
 
 Each dataset keeps the exact schemas it met, bronze's included, as files beside
 the published folder: `ro-crate-profiles/<name>/<version>/profile.json`. The

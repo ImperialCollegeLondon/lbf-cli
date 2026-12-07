@@ -54,7 +54,7 @@ func derivedPublication(t *testing.T, prof *profile) publication {
 	}
 }
 
-func TestCrateUsesOnlyROCrateTerms(t *testing.T) {
+func TestCrateUsesOnlyTermsItsContextDefines(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "minimal-silver", "0.1.0", "profile.json"), minimalSilverProfile)
 	writeFile(t, filepath.Join(root, "cell-painting", "0.1.0", "profile.json"), cellPaintingProfile)
