@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/examples/sample-id/profiles/example-profile-with-sample-id/0.1.0",
+  "$ref": "https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.8.0",
+  "title": "Example profile with sample ID",
+  "description": "Any dataset, with the ID of the sample it came from.",
+  "required": ["sample_id"],
+  "properties": {
+    "sample_id": {
+      "type": "string", "title": "Sample ID", "description": "On the sample's tube label",
+      "examples": ["SAM-0001"], "pattern": "^SAM-[0-9]{4}$"
+    }
+  }
+}
