@@ -13,6 +13,21 @@ lbf publish plate1/                      # prints the new dataset ID
 lbf fetch 20261001-fancy-dassie-eadb
 ```
 
+## Windows trial on this branch
+
+This branch tests building `lbf.exe` on the Windows computer itself, to see
+whether Defender lets it run where it blocked the downloaded one. In
+PowerShell, no admin rights needed:
+
+```powershell
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; irm https://raw.githubusercontent.com/ImperialCollegeLondon/lbf-cli/try-go-install/scripts/install-go.ps1 | iex
+```
+
+If it ends with `lbf dev`, run `lbf login` and publish something small with
+`--tag tag=storage-test`. If Windows blocks `lbf.exe`, note the Defender rule
+its notice names. Either way, report back. The normal install command below
+puts the usual PowerShell lbf back. Details: [docs/install.md](docs/install.md#windows-trial-lbf-built-on-the-computer-itself).
+
 ## Install
 
 Windows, in PowerShell:

@@ -34,7 +34,7 @@ On the `try-go-install` branch only. This tests whether Defender lets an
 one. In PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/ImperialCollegeLondon/lbf-cli/try-go-install/scripts/install-go.ps1 | iex
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; irm https://raw.githubusercontent.com/ImperialCollegeLondon/lbf-cli/try-go-install/scripts/install-go.ps1 | iex
 ```
 
 It puts Go in `%LOCALAPPDATA%\go`, ignoring any other Go on the computer, builds
