@@ -27,6 +27,25 @@ scripts (`AllSigned` or `Restricted`), the installer stops without installing
 anything and says to ask IT to allow `RemoteSigned` for your account; lbf
 never tries to get round Group Policy.
 
+## Windows trial: lbf built on the computer itself
+
+On the `try-go-install` branch only. This tests whether Defender lets an
+`lbf.exe` built on the computer itself run, where it blocked the downloaded
+one. In PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/ImperialCollegeLondon/lbf-cli/try-go-install/scripts/install-go.ps1 | iex
+```
+
+It puts Go in `%LOCALAPPDATA%\go`, ignoring any other Go on the computer, builds
+`lbf.exe` into `%LOCALAPPDATA%\lbf`, removes `lbf.ps1` and `lbf.cmd` from an
+earlier install, and runs `lbf version`. No admin rights or Git are needed.
+Set `LBF_REF` to a commit to build that instead of the branch. A build made
+this way reports itself as a development build, so it does not check for
+updates and `lbf upgrade` refuses; run the command again to rebuild. If Windows
+blocks the new `lbf.exe`, note the Defender rule its notice names. The normal
+install command in the README puts the PowerShell lbf back.
+
 ## macOS and Linux
 
 This puts `lbf` in `~/.local/bin` (override with `LBF_INSTALL_DIR`) and, if
