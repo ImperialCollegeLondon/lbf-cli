@@ -407,39 +407,3 @@ func TestProfilesCheck(t *testing.T) {
 		}
 	}
 }
-
-func TestANewProfileAcceptsItsExample(t *testing.T) {
-	t.Chdir(t.TempDir())
-	example := dataset(t, map[string]string{"plate reads/1.csv": "well,od,note,id\nA1,0.5,,0012\nB1,2,x,0013\n", "plate reads/2.csv": "well,od,note,id\nA1,1,,0014\n", "settings (1).json": "{}"})
-	file, err := writeNewProfile("plate-read", example, []string{"plate_id"})
-	must(t, err)
-	dir := filepath.Dir(file)
-	publish := func(data string, props ...string) error {
-		pub, err := preparePublication(data, plateFlags(props...), []string{dir}, "")
-		must(t, err)
-		_, err = pub.crate(target{User: "u"})
-		return err
-	}
-	must(t, publish(example, "plate_id=P1"))
-	if err := publish(example); err == nil || !strings.Contains(err.Error(), "missing --property plate_id") {
-		t.Errorf("without the property: %v", err)
-	}
-	for _, c := range []struct{ table, want string }{
-		{"well,od,id\nA1,high,0012\n", `od "high": is text, but must be a number`},
-		{"well,od,id\nA1,1,0012\n", ""},
-	} {
-		err := publish(dataset(t, map[string]string{"plate reads/9.csv": c.table, "settings (1).json": "{}"}), "plate_id=P1")
-		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
-			t.Errorf("%q: %v", c.table, err)
-		}
-	}
-	if _, err := writeNewProfile("plate-read", example, nil); err == nil || !strings.Contains(err.Error(), "already there") {
-		t.Errorf("replaced a profile: %v", err)
-	}
-	if _, err := writeNewProfile("other", example, []string{"version"}); err == nil || !strings.Contains(err.Error(), "RO-Crate's own word") {
-		t.Errorf("a property RO-Crate defines: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join("profiles", "other", "0.1.0", "profile.json")); !os.IsNotExist(err) {
-		t.Errorf("a profile lbf cannot load was left behind: %v", err)
-	}
-}

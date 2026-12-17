@@ -12,7 +12,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -27,7 +26,6 @@ Usage:
   lbf fetch <id>        download a dataset (alias: download)
   lbf new-id            print a dataset ID to publish under later
   lbf browse            search and look through every dataset in your browser
-  lbf profiles new      write a profile from an example dataset
   lbf profiles check    check a profile before anyone publishes against it
   lbf check             prove a credential can publish or fetch, without changing anything
   lbf mint-sas          write a pre-minted credential file
@@ -88,9 +86,6 @@ func run(ctx context.Context, args []string) error {
 		return nil
 	}
 
-	if len(args) > 1 && args[0] == "profiles" && args[1] == "new" {
-		args = append([]string{"profiles new"}, args[2:]...)
-	}
 	o, positional, err := parseArgs(args[0], args[1:])
 	if errors.Is(err, flag.ErrHelp) {
 		c, _ := newCommand(args[0], new(options))
@@ -206,15 +201,6 @@ func run(ctx context.Context, args []string) error {
 		fmt.Printf("%s is ready: every keyword is JSON Schema's, and every property has a type or choices, a title, a description and examples that meet its rules\n", prof.ID)
 		return nil
 
-	case "profiles new":
-		file, err := writeNewProfile(positional[0], o.from, o.declare)
-		if err != nil {
-			return err
-		}
-		logf("%s\n", newProfileHelp)
-		fmt.Println(file)
-		return nil
-
 	case "upgrade":
 		if version == "dev" {
 			return errors.New("this is a development build; install a release with the command in the README")
@@ -295,16 +281,7 @@ type options struct {
 	profiles                                []string
 	prov                                    provenanceFlags
 	dryRun, json                            bool
-	from                                    string
-	declare                                 []string
 }
-
-const newProfileHelp = `This profile asks for what the example holds: each file, and each table's columns. Edit it to say what you mean:
-  - say what each property and file is, in its title, description and examples
-  - give a file that need not be there "minContains": 0
-  - to refuse any other file, put "unevaluatedItems": false beside hasPart's allOf
-  - change $id to where you will keep the profile, ending in its name and version
-Then run 'lbf profiles check' on its folder, and 'lbf publish --dry-run --profile' with it.`
 
 func parseArgs(cmd string, args []string) (options, []string, error) {
 	var o options
@@ -407,25 +384,9 @@ func newCommand(cmd string, o *options) (*command, error) {
 		str(&o.port, "port", "PORT", "0", "local port to serve on (0 picks a free one)")
 		account()
 	case "profiles":
-		c.synopsis = "profiles check <dir>\n       lbf profiles new <name> --from <dir> [--property NAME]"
+		c.synopsis = "profiles check <dir>"
 		c.sub, c.arg, c.argDesc = "check", "<dir>", "folder holding the profile.json to check"
 		c.notes = "Finds keywords JSON Schema would ignore, and properties a publisher or form could not give well: no type,\ntitle, description or examples, examples that break their own rules, or a unit without its URL.\n"
-	case "profiles new":
-		c.synopsis = "profiles new <name> --from <dir> [--property NAME]"
-		c.arg, c.argDesc = "<name>", "what to call the profile, such as plate-read"
-		c.notes = "Writes profiles/<name>/0.1.0/profile.json, a profile the example dataset meets, for you to edit.\n"
-		str(&o.from, "from", "DIR", "", "an example dataset")
-		c.flags[len(c.flags)-1].required = true
-		fs.Func("property", "a property every dataset must have; repeat for several", func(v string) error {
-			if !propertyName.MatchString(v) {
-				return errors.New(`must be letters, digits, "_", "-" and "."`)
-			}
-			if !slices.Contains(o.declare, v) {
-				o.declare = append(o.declare, v)
-			}
-			return nil
-		})
-		c.flags = append(c.flags, commandFlag{name: "property", arg: "NAME"})
 	case "new-id":
 		c.synopsis = "new-id"
 		c.notes = "Prints a new dataset ID without signing in. Pass it to 'lbf publish --id' once the data is ready.\n"

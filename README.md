@@ -43,7 +43,6 @@ out. What the installers change, and how to uninstall, is in
 | `lbf fetch <id> [--out DIR]` | Fetch a dataset and verify every file |
 | `lbf new-id` | Print an ID to publish under later, with `publish --id` |
 | `lbf browse` | Search every dataset's crate in your browser |
-| `lbf profiles new <name> --from <dir>` | Write a profile from an example dataset |
 | `lbf profiles check <dir>` | Check a profile before anyone publishes against it |
 | `lbf check --mode upload` | Prove the credential works before a long job |
 | `lbf mint-sas --mode upload` | Write `azure_sas.env` for a machine without `az`, such as HPC |
@@ -68,8 +67,7 @@ lbf publish results/ --container silver \
 ```
 
 A profile is one JSON Schema: the dataset's properties, which files it has, and
-what its CSV and JSON files hold. `lbf profiles new` writes one from an example, and
-the dataset keeps each schema it met; `lbf profiles check <dir>` checks one before
+what its CSV and JSON files hold. The dataset keeps each schema it met; `lbf profiles check <dir>` checks one before
 anyone publishes against it. `--dry-run` validates and prints the crate without
 signing in. A publish that fails partway is finished by running it again with `--id`.
 

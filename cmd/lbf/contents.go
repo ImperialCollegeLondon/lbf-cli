@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/csv"
 	"errors"
 	"fmt"
 	"io"
@@ -189,6 +190,30 @@ func (p *profile) tableProblems(name string, in io.Reader, comma rune, table *js
 		}
 	}
 	return append(out, fmt.Sprintf("  %s: lbf stopped reading at row %d", name, rows+1)), nil
+}
+
+// A table and its header, whose names must differ.
+func readTable(in io.Reader, comma rune) (*csv.Reader, []string, error) {
+	cells := csv.NewReader(in)
+	cells.Comma = comma
+	cells.LazyQuotes = comma == '\t'
+	cells.ReuseRecord = true
+	first, err := cells.Read()
+	if errors.Is(err, io.EOF) {
+		return nil, nil, errors.New("is empty, but must have a header row")
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("cannot be read as a table (%w)", err)
+	}
+	header := slices.Clone(first)
+	// Excel starts a CSV it saves as UTF-8 with a byte order mark.
+	header[0] = strings.TrimPrefix(header[0], "\ufeff")
+	for i, h := range header {
+		if slices.Contains(header[:i], h) {
+			return nil, nil, fmt.Errorf("has two columns named %q", h)
+		}
+	}
+	return cells, header, nil
 }
 
 // A cell as the first of its column's types it can be.

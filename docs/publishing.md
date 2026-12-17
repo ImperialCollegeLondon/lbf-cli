@@ -59,10 +59,6 @@ is the parent, `mentions` the run with its `instrument`s, and `license`,
 `mentions`, `instrument`, `object` and `hasResource` are lists however many
 values they hold, and `additionalProperty` is keyed by each property's name.
 
-To write one, start from a dataset you have: `lbf profiles new plate-read --from
-plate1/ --property plate_id` writes `profiles/plate-read/0.1.0/profile.json`,
-which asks for the files and table columns the example has, for you to edit.
-
 A profile declares a property by listing it in its own `properties`, beside the
 crate's terms; its `required` and any condition can then use it. lbf then writes that property on the dataset under its name, as a term the crate defines
 ([docs/properties.md](properties.md)), where the profile checks it like any
