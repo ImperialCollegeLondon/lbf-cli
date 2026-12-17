@@ -165,7 +165,7 @@ func (p publication) buildCrate(t target, published time.Time) ([]byte, error) {
 		if slices.ContainsFunc(p.Profile.rules, func(r rule) bool { return len(r.contents) > 0 }) {
 			graph = append(graph,
 				entity{"@id": roleChecks, "@type": "DefinedTerm", "name": "Validation", "description": "What checks that data meets the profile"},
-				entity{"@id": jsonSchema, "@type": "CreativeWork", "name": "JSON Schema 2020-12"})
+				entity{"@id": jsonSchema, "@type": []string{"WebPage", "Standard"}, "name": "JSON Schema 2020-12"})
 		}
 	}
 	for _, f := range p.Files {
@@ -265,6 +265,9 @@ func (p publication) run(byUploader bool) []entity {
 	return append(graph, run)
 }
 
+// RO-Crate 1.3 gives a JSON Schema's media type with the standard it is in.
+func schemaFormat() []any { return []any{"application/schema+json", ref(jsonSchema)} }
+
 func fileEntity(f localFile) entity {
 	file := entity{"@id": fileID(f.Rel), "@type": "File", "name": path.Base(f.Rel), "contentSize": fmt.Sprint(f.Size)}
 	if format := mediaTypes[strings.ToLower(path.Ext(f.Rel))]; format != "" {
@@ -275,8 +278,7 @@ func fileEntity(f localFile) entity {
 		file["conformsTo"] = ref(maspProfile)
 		file["description"] = "A profile, exactly as this dataset was checked against it"
 	} else if isProfileFile(f.Rel) {
-		file["encodingFormat"] = "application/schema+json"
-		file["conformsTo"] = ref(jsonSchema)
+		file["encodingFormat"] = schemaFormat()
 		file["description"] = "What a profile says a file holds, exactly as this dataset was checked against it"
 	}
 	if f.SHA256 != "" {
@@ -340,7 +342,7 @@ func (p *profile) crateEntities(uri string) []entity {
 	for _, c := range r.schemas() {
 		describe(descriptor+"-"+fileID(strings.ReplaceAll(c.rel, "/", "-")), "What "+cmp.Or(r.title, uri)+" says a file holds", roleChecks, r.folder()+c.rel)
 		graph = append(graph, entity{"@id": c.url, "@type": "CreativeWork", "name": cmp.Or(c.schema.Title, c.rel),
-			"conformsTo": ref(jsonSchema)})
+			"encodingFormat": schemaFormat()})
 	}
 	e["hasResource"] = refs(resources)
 	return graph

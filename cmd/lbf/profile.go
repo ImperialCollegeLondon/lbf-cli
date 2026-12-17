@@ -227,6 +227,12 @@ func (m *maspRules) misjudged(r rule) []string {
 			problems = append(problems, p.id+": refuses the profiles every dataset keeps in "+profilesDir+"/; add a class to its rangeIncludes whose @id matches /^"+profilesDir+`\//`)
 		}
 	}
+	schema := map[string]any{"@id": r.folder() + "x.json", "@type": "File", "encodingFormat": schemaFormat()}
+	for _, class := range m.classes {
+		if p := class.rule("encodingFormat"); p != nil && c.matches(schema, class) && len(asList(schema[p.label])) > p.max {
+			problems = append(problems, p.id+": has sh:maxCount 1, which MASP applies to every file, and a schema the dataset keeps has two; leave out its sh:maxCount")
+		}
+	}
 	if m.root.max != noLimit && c.valid(parent, m.root) {
 		problems = append(problems, m.root.id+": also describes a derived dataset's parent, so its sh:maxCount would refuse one; require something only the dataset has, such as datePublished")
 	}

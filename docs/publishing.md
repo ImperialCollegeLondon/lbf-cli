@@ -127,7 +127,7 @@ says its files `conformsTo`:
 
 lbf reads each such file before it publishes and records the `conformsTo` in the
 crate, so MASP tools check the claim and lbf checks the file. The class needs an
-`encodingFormat` rule of `text/csv` or `text/tab-separated-values`, read a row at a
+`encodingFormat` rule, without an `sh:maxCount`, of `text/csv` or `text/tab-separated-values`, read a row at a
 time with each row an object keyed by the header, or `application/json`, read whole.
 A table's schema is an `array` whose `items` describe a row, with at most `minItems`
 beside it. A cell becomes the `type` its column asks for, and an empty cell is left

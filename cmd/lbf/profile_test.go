@@ -212,6 +212,7 @@ func TestAProfileNothingWouldCheckIsRefused(t *testing.T) {
 		"RO-Crate's word":         {[]string{propRule("#Root", "version", "", "Text")}, "version is RO-Crate's own word"},
 		"a file's unknown term":   {append(fileClass("#F", "f", "/x/", `"sh:minCount": 1`), propRule("#F", "author", "", "Text")), "#F-author checks a file's author, which lbf does not record"},
 		"no room for profiles":    {append(fileClass("#F", "f", "/x/", ""), propRule("#Root", "hasPart", "", "#F")), "#Root-hasPart: refuses the profiles every dataset keeps in ro-crate-profiles/"},
+		"one format for any file": {append(fileClass("#F", "f", "/x/", `"sh:minCount": 1`), propRule("#F", "encodingFormat", `"sh:maxCount": 1`, "Text")), "#F-encodingFormat: has sh:maxCount 1, which MASP applies to every file"},
 		"a schema elsewhere": {append(fileClass("#F", "f", "/x/", `"sh:minCount": 1`), propRule("#F", "conformsTo", "", "#s"), valueOf("#s", `{"@id": "https://example.com/s.json"}`)),
 			"conforms to https://example.com/s.json, which lbf cannot check"},
 	} {
@@ -373,7 +374,7 @@ func TestDatasetKeepsTheSchemasItsFilesMet(t *testing.T) {
 	if got := g["run1/other.csv"]["conformsTo"]; got != nil {
 		t.Errorf("a file lbf did not check says it conforms to %v", got)
 	}
-	if g[schema] == nil || g[kept]["url"] != schema || g[kept]["encodingFormat"] != "application/schema+json" || g[kept]["sha256"] == nil {
+	if g[schema] == nil || g[kept]["url"] != schema || len(asList(g[kept]["encodingFormat"])) != 2 || refID(asList(g[kept]["encodingFormat"])[1]) != jsonSchema || g[kept]["conformsTo"] != nil || g[kept]["sha256"] == nil {
 		t.Errorf("schema %v, kept as %v", g[schema], g[kept])
 	}
 }
