@@ -5,94 +5,69 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$repo = 'ImperialCollegeLondon/lbf-cli'
-$base = "https://github.com/$repo/releases/latest/download"
-if ($env:LBF_TEST_INSTALL_FROM) { $base = $env:LBF_TEST_INSTALL_FROM }
+# The release workflow writes the release's own version here.
+$version = 'latest'
+if ($env:LBF_VERSION) { $version = $env:LBF_VERSION }
+$goroot = Join-Path $env:LOCALAPPDATA 'go'
+$go = Join-Path $goroot 'bin\go.exe'
 $dir = Join-Path $env:LOCALAPPDATA 'lbf'
-$ps1 = Join-Path $dir 'lbf.ps1'
-$cmd = Join-Path $dir 'lbf.cmd'
 $exe = Join-Path $dir 'lbf.exe'
 
-# lbf is a script, so PowerShell must be allowed to run scripts. Group Policy wins over any other setting, so it is never overridden here.
-$policyCheck = {
-    $gp = $null
-    foreach ($scope in 'MachinePolicy', 'UserPolicy') {
-        $p = [string](Get-ExecutionPolicy -Scope $scope)
-        if ($p -ne 'Undefined') { $gp = $p; break }
-    }
-    if ($gp) {
-        if ($gp -eq 'AllSigned' -or $gp -eq 'Restricted') {
-            throw "your organisation's Group Policy sets PowerShell's execution policy to $gp, so this computer runs only scripts signed by a publisher IT trusts, and lbf.ps1 is not signed. Nothing was installed. Ask IT to allow unsigned local scripts for your account (the RemoteSigned execution policy), or to sign lbf.ps1."
-        }
-        return
-    }
-    $local = 'Undefined'
-    $from = ''
-    foreach ($scope in 'CurrentUser', 'LocalMachine') {
-        $p = [string](Get-ExecutionPolicy -Scope $scope)
-        if ($p -ne 'Undefined') { $local = $p; $from = $scope; break }
-    }
-    if ($local -eq 'AllSigned') {
-        throw "PowerShell's execution policy ($from) is AllSigned, so this computer runs only signed scripts, and lbf.ps1 is not signed. Nothing was installed. If you set it yourself, run 'Set-ExecutionPolicy -Scope CurrentUser RemoteSigned' and run this again; otherwise ask IT."
-    }
-    if ($local -eq 'Restricted' -or $local -eq 'Undefined') {
-        # A Process policy, such as powershell -ExecutionPolicy Bypass, makes this report an error after it has succeeded.
-        try { Set-ExecutionPolicy -Scope CurrentUser RemoteSigned -Force } catch { if ([string](Get-ExecutionPolicy -Scope CurrentUser) -ne 'RemoteSigned') { throw } }
-        Write-Host "Allowed PowerShell to run local scripts such as lbf.ps1 for your account (execution policy RemoteSigned for CurrentUser)."
-    }
-}
-& $policyCheck
-# PowerShell 7 keeps its own policy; lbf typed in Windows PowerShell needs that one set too.
-if ($PSVersionTable.PSEdition -eq 'Core') {
-    $winps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    if (Test-Path $winps) {
-        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("`$ErrorActionPreference = 'Stop'; & { $policyCheck }"))
-        & $winps -NoProfile -NonInteractive -EncodedCommand $encoded
-        if ($LASTEXITCODE) { throw "Windows PowerShell could not be set up to run lbf.ps1; see the message above." }
+# PROCESSOR_ARCHITECTURE says AMD64 to an emulated PowerShell on Arm64; the registry gives the machine's own.
+$native = try { (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE } catch { $null }
+if (-not $native) { $native = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE } }
+$arch = if ($native -eq 'ARM64') { 'arm64' } else { 'amd64' }
+
+if (-not (Test-Path $go)) {
+    if (Test-Path $goroot) { throw "$goroot exists but holds no Go; delete it and run this again." }
+    $release = (Invoke-WebRequest 'https://go.dev/dl/?mode=json' -UseBasicParsing).Content | ConvertFrom-Json | Select-Object -First 1
+    $file = $release.files | Where-Object { $_.os -eq 'windows' -and $_.arch -eq $arch -and $_.kind -eq 'archive' } | Select-Object -First 1
+    if (-not $file) { throw "go.dev lists no Go for windows-$arch." }
+    Write-Host "Downloading $($release.version) for windows-$arch (about 70 MB)..."
+    $tmp = Join-Path $env:TEMP "lbf-go-$([guid]::NewGuid())"
+    New-Item -ItemType Directory $tmp | Out-Null
+    try {
+        $zip = Join-Path $tmp $file.filename
+        Invoke-WebRequest "https://go.dev/dl/$($file.filename)" -OutFile $zip -UseBasicParsing
+        if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $file.sha256) { throw "the Go download does not match its published checksum; nothing was installed. Try again." }
+        tar.exe -xf $zip -C $tmp
+        if ($LASTEXITCODE) { throw "could not unpack $zip." }
+        Move-Item (Join-Path $tmp 'go') $goroot
+    } finally {
+        Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
     }
 }
 
+# Only for this build, so a Go setup of the user's own cannot send lbf.exe elsewhere or need git.
+$set = @{ GOENV = 'off'; GOROOT = ''; GOOS = ''; GOARCH = ''; GOBIN = $dir; GOPROXY = 'https://proxy.golang.org'; GOTOOLCHAIN = 'auto'; GOFLAGS = ''; CGO_ENABLED = '0' }
+$saved = @{}
+foreach ($k in $set.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k, 'Process'); [Environment]::SetEnvironmentVariable($k, $set[$k], 'Process') }
 New-Item -ItemType Directory -Force $dir | Out-Null
-Write-Host "Downloading lbf for Windows..."
-$new = "$ps1.new"
-$sums = "$ps1.sums"
-Invoke-WebRequest "$base/lbf.ps1" -OutFile $new -UseBasicParsing
-Invoke-WebRequest "$base/SHA256SUMS" -OutFile $sums -UseBasicParsing
-$want = Get-Content $sums | ForEach-Object { $f = $_ -split '\s+'; if ($f[1] -eq 'lbf.ps1' -or $f[1] -eq '*lbf.ps1') { $f[0] } } | Select-Object -First 1
-Remove-Item $sums
-$got = (Get-FileHash $new -Algorithm SHA256).Hash
-if (-not $want -or $got -ne $want) {
-    Remove-Item $new
-    throw "the download does not match its published checksum; nothing was installed. Try again."
+Write-Host "Building lbf $version (a minute or two the first time)..."
+$reported = if ($version -match '^v\d') { $version } else { 'dev' }
+$ErrorActionPreference = 'Continue'
+try {
+    & $go install "-ldflags=-X main.version=$reported" "github.com/ImperialCollegeLondon/lbf-cli/cmd/lbf@$version"
+    $failed = $LASTEXITCODE
+} finally {
+    $ErrorActionPreference = 'Stop'
+    foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k], 'Process') }
+}
+if ($failed) { throw "Go could not build lbf; see the messages above." }
+
+# Defender's block surfaces as an exception from starting the program, or as the file being gone.
+$code = 1
+$ErrorActionPreference = 'Continue'
+try { & $exe version | Out-Host; $code = $LASTEXITCODE } catch { Write-Host $_.Exception.Message }
+$ErrorActionPreference = 'Stop'
+if ($code -ne 0) {
+    # Command Prompt would pick the blocked lbf.exe over an earlier install's lbf.cmd.
+    if (Test-Path (Join-Path $dir 'lbf.cmd')) { Remove-Item -Force $exe -ErrorAction SilentlyContinue }
+    throw "Windows did not let the newly built $exe run. If Defender showed a notice, note the rule it names and tell whoever set lbf up."
 }
 
-# Earlier versions installed lbf.exe, which cmd.exe would run before lbf.cmd; a running exe can be renamed but not deleted.
-foreach ($leftover in "$exe.old", "$exe.new", "$exe.sums") { try { [IO.File]::Delete($leftover) } catch {} }
-if ([IO.File]::Exists($exe)) {
-    try {
-        [IO.File]::Move($exe, "$exe.old")
-    } catch {
-        Remove-Item $new
-        throw "could not remove the old $exe while it is still running; close every lbf window and run this again."
-    }
-    try { [IO.File]::Delete("$exe.old") } catch {}
-}
-
-# PowerShell reads a script whole before running it, so a running lbf does not stop it being replaced.
-if ([IO.File]::Exists($ps1)) {
-    try {
-        [IO.File]::Replace($new, $ps1, [NullString]::Value)
-    } catch {
-        Copy-Item -LiteralPath $new -Destination $ps1 -Force
-        Remove-Item -LiteralPath $new
-    }
-} else {
-    [IO.File]::Move($new, $ps1)
-}
-$shim = "@echo off`r`n`"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`" -NoProfile -ExecutionPolicy RemoteSigned -File `"%~dp0lbf.ps1`" %*`r`nexit /b %ERRORLEVEL%`r`n"
-[IO.File]::WriteAllText($cmd, $shim, [Text.Encoding]::ASCII)
-Unblock-File $ps1
-Unblock-File $cmd
+# From when lbf was a script: PowerShell would run lbf.ps1 before lbf.exe, which cannot read that sign-in.
+foreach ($old in 'lbf.ps1', 'lbf.cmd', 'login-tokens.dat') { Remove-Item -Force (Join-Path $dir $old) -ErrorAction SilentlyContinue }
 
 function Test-OnPath($list) {
     foreach ($p in $list -split ';') {
@@ -119,12 +94,10 @@ if (-not (Test-OnPath $env:Path)) {
     $env:Path = "$($env:Path.TrimEnd(';'));$dir"
 }
 
-& $ps1 version
-if ($LASTEXITCODE) { throw "the installed lbf did not run; see the message above." }
 $found = Get-Command lbf -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($found -and $found.Source -and [IO.Path]::GetDirectoryName($found.Source) -ne $dir) {
     Write-Warning "typing lbf runs $($found.Source), which comes before $dir on your PATH; remove it to use this lbf."
 }
-Write-Host "Installed to $ps1"
+Write-Host "Installed to $exe"
 Write-Host "Next: lbf login"
 }

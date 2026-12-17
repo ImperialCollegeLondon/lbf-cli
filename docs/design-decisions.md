@@ -41,9 +41,7 @@ and record a new decision here.
   earlier draft of JSON-LD 1.1 Framing, so another processor was not sure to
   give the same tree. It rewrote an `@id` under a prefix of the RO-Crate
   context too, so a profile saw `profrole:schema` where the crate says
-  `http://www.w3.org/ns/dx/prof/role/schema`. lbf.ps1 always laid the root
-  out in plain code, so both now do, and the conformance tests hold them to
-  the same result. The layout is still part of bronze's version.
+  `http://www.w3.org/ns/dx/prof/role/schema`. The layout is still part of bronze's version.
 - **A property a profile declares is a term of the crate's root.** A profile
   declares a property by naming it at the crate's root, in `properties`,
   `required` or a condition, beside `hasPart` and `mentions`. lbf writes it on
@@ -91,15 +89,11 @@ and record a new decision here.
   uploader the crate has no `creator`, rather than an invented one, so bronze
   refuses it. `lbf fetch --json` leaves out a name or description lbf filled
   in, so carrying it forward never passes off lbf's words as the publisher's.
-- **On Windows, lbf is `lbf.ps1`, a PowerShell port that must behave
-  byte for byte as the Go lbf does.** Managed Windows machines at Imperial
-  blocked the unsigned `lbf.exe`, so the same commands, flags, messages, exit
-  codes, crates and blobs come from a script. The Go code stays the specification, and `conformance_*_test.go`
-  runs both on the same input on Windows PowerShell 5.1, PowerShell 7 and Linux.
-  The installer sets only the execution policy of the user's own account, and
-  stops where Group Policy forbids unsigned scripts rather than work round it.
-  `lbf.cmd` is there for Command Prompt; PowerShell picks `lbf.ps1` over it in
-  the same folder, so output can be captured. `lbf upgrade` replaces the
-  script, and `lbf browse` serves on a socket listener, which, unlike
-  Windows' HTTP listener, needs no URL reservation for a user without admin
-  rights.
+- **On Windows, lbf is built on the computer that runs it.** Imperial's managed
+  Windows computers blocked the unsigned `lbf.exe` a release carries. From
+  v0.2.0 to v0.4.0 Windows ran `lbf.ps1`, a PowerShell port held to the Go lbf by
+  conformance tests, so every change was written twice. Now `install.ps1`
+  fetches Go and builds the release's source, and `lbf upgrade` builds the next
+  with the same Go, so there is one lbf. It needs no admin rights and changes no
+  execution policy. Releases still carry a short `lbf.ps1`, which moves an
+  install of the script to `lbf.exe`.

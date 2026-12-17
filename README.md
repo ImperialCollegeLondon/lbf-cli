@@ -4,29 +4,13 @@ A command-line tool that publishes datasets to the lab's Azure storage with an
 [RO-Crate](https://www.researchobject.org/ro-crate/) beside them, checks each
 against profiles, and fetches them back.
 
-One binary on macOS and Linux, one PowerShell script on Windows. Nothing else
-needs installing.
+One binary on macOS, Linux and Windows. Nothing else needs installing first.
 
 ```
 lbf login
 lbf publish plate1/                      # prints the new dataset ID
 lbf fetch 20261001-fancy-dassie-eadb
 ```
-
-## Windows trial on this branch
-
-This branch tests building `lbf.exe` on the Windows computer itself, to see
-whether Defender lets it run where it blocked the downloaded one. In
-PowerShell, no admin rights needed:
-
-```powershell
-[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; irm https://raw.githubusercontent.com/ImperialCollegeLondon/lbf-cli/try-go-install/scripts/install-go.ps1 | iex
-```
-
-If it ends with `lbf dev`, run `lbf login` and publish something small with
-`--tag tag=storage-test`. If Windows blocks `lbf.exe`, note the Defender rule
-its notice names. Either way, report back. The normal install command below
-puts the usual PowerShell lbf back. Details: [docs/install.md](docs/install.md#windows-trial-lbf-built-on-the-computer-itself).
 
 ## Install
 
@@ -42,9 +26,9 @@ macOS and Linux:
 curl -fsSL https://github.com/ImperialCollegeLondon/lbf-cli/releases/latest/download/install.sh | sh
 ```
 
-Neither needs admin rights. Both check the download against the release's
-`SHA256SUMS`, put `lbf` on your PATH, and can be run again to reinstall. Then
-run `lbf login`.
+Neither needs admin rights. Both put `lbf` on your PATH and can be run again to
+reinstall. On Windows the installer fetches Go and builds lbf on your computer,
+which takes a few minutes the first time. Then run `lbf login`.
 
 `lbf upgrade` updates lbf, which warns after a command when a newer release is
 out. What the installers change, and how to uninstall, is in

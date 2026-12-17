@@ -107,39 +107,44 @@ func newerVersion(latest, current string) bool {
 }
 
 func assetName() string {
-	name := "lbf-" + runtime.GOOS + "-" + nativeArch()
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	return name
+	return "lbf-" + runtime.GOOS + "-" + nativeArch()
 }
 
-// upgrade replaces exe with the latest release if it is newer than current, after checking it against the release's SHA256SUMS.
-func upgrade(ctx context.Context, base, current, exe string) (latest string, upgraded bool, err error) {
+// upgrade replaces exe with the latest release, as release gives it, if that is newer than current.
+func upgrade(ctx context.Context, base, current, exe string, release func(ctx context.Context, base, version string) ([]byte, error)) (latest string, upgraded bool, err error) {
 	latest, err = latestVersion(ctx, base)
 	if err != nil || !newerVersion(latest, current) {
 		return latest, false, err
 	}
-	download := base + "/download/" + latest + "/"
-	sums, err := httpGet(ctx, download+"SHA256SUMS")
+	bin, err := release(ctx, base, latest)
 	if err != nil {
 		return latest, false, err
-	}
-	want, err := checksumFor(sums, assetName())
-	if err != nil {
-		return latest, false, err
-	}
-	bin, err := httpGet(ctx, download+assetName())
-	if err != nil {
-		return latest, false, err
-	}
-	if got := sha256.Sum256(bin); hex.EncodeToString(got[:]) != want {
-		return latest, false, fmt.Errorf("downloaded %s does not match its published checksum; nothing was changed", assetName())
 	}
 	if err := replaceExecutable(exe, bin); err != nil {
 		return latest, false, fmt.Errorf("replacing %s: %w", exe, err)
 	}
 	return latest, true, nil
+}
+
+// downloadRelease fetches the release's binary and checks it against the release's SHA256SUMS.
+func downloadRelease(ctx context.Context, base, version string) ([]byte, error) {
+	download := base + "/download/" + version + "/"
+	sums, err := httpGet(ctx, download+"SHA256SUMS")
+	if err != nil {
+		return nil, err
+	}
+	want, err := checksumFor(sums, assetName())
+	if err != nil {
+		return nil, err
+	}
+	bin, err := httpGet(ctx, download+assetName())
+	if err != nil {
+		return nil, err
+	}
+	if got := sha256.Sum256(bin); hex.EncodeToString(got[:]) != want {
+		return nil, fmt.Errorf("downloaded %s does not match its published checksum; nothing was changed", assetName())
+	}
+	return bin, nil
 }
 
 func httpGet(ctx context.Context, url string) ([]byte, error) {

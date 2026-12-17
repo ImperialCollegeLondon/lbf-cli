@@ -44,13 +44,13 @@ jobs:
           go-version-file: go.mod
       - run: go test ./...
 
-  # The lbf.ps1 Windows installs, against the Go lbf and through the installer.
-  test-powershell:
-    uses: ./.github/workflows/powershell.yml
+  # What Windows users run: the installer, the move from the PowerShell lbf, and lbf upgrade.
+  test-windows-install:
+    uses: ./.github/workflows/windows-install.yml
 
   # macOS needs cgo for the Keychain-backed login cache, so it builds on a Mac.
   build-macos:
-    needs: [test, test-native, test-powershell]
+    needs: [test, test-native, test-windows-install]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -70,7 +70,7 @@ jobs:
           path: dist/
 
   build-other:
-    needs: [test, test-native, test-powershell]
+    needs: [test, test-native, test-windows-install]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -86,6 +86,7 @@ jobs:
             --product-name lbf --product-version "$v" --file-version "$v" \
             --file-description "lbf: publish and fetch research datasets on Azure" \
             --copyright "Copyright (c) 2026 Imperial College London" --original-filename lbf.exe
+      # Windows installs build their own; its exes are for the first installs, whose lbf upgrade fetches them.
       - run: |
           for target in linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
             os=${target%/*}; arch=${target#*/}; ext=""
@@ -93,8 +94,6 @@ jobs:
             CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
               -ldflags "-s -w -X main.version=${GITHUB_REF_NAME}" -o "dist/lbf-$os-$arch$ext" ./cmd/lbf
           done
-      # What Windows installs; the exes stay for installs from before it, whose lbf upgrade fetches them.
-      - run: go run ./tools/buildps -version "$GITHUB_REF_NAME" -o dist/lbf.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: other
@@ -128,12 +127,6 @@ jobs:
           got=$("dist/${{ matrix.bin }}" version)
           echo "$got"
           [ "$got" = "lbf $GITHUB_REF_NAME" ]
-      - if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $got = powershell.exe -NoProfile -ExecutionPolicy Bypass -File dist/lbf.ps1 version
-          $got
-          if ($LASTEXITCODE -or $got -ne "lbf $env:GITHUB_REF_NAME") { exit 1 }
       - if: runner.os == 'macOS'
         run: |
           if arch -x86_64 /usr/bin/true 2>/dev/null; then
@@ -160,7 +153,10 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp scripts/install.ps1 scripts/install.sh dist/
+          # lbf.ps1 is what lbf upgrade fetches on installs from when lbf was a script.
+          cp scripts/install.ps1 scripts/install.sh scripts/lbf.ps1 dist/
+          sed -i "s/^\$version = 'latest'/\$version = '$GITHUB_REF_NAME'/" dist/install.ps1
+          grep -qF "\$version = '$GITHUB_REF_NAME'" dist/install.ps1
           (cd dist && sha256sum -- * > SHA256SUMS)
           # A pre-release never becomes latest, which is what the installers and lbf upgrade fetch.
           prerelease=""

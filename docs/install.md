@@ -8,43 +8,23 @@ Nothing needs installing first: `irm` and `iex` are built into PowerShell
 (short for `Invoke-RestMethod` and `Invoke-Expression`), and both Windows
 PowerShell 5.1 and PowerShell 7 work. The first part turns on TLS 1.2, which
 GitHub requires and older Windows PowerShell does not use by default. No admin
-rights are needed. The script puts `lbf.ps1`, and `lbf.cmd` for Command Prompt,
-in `%LOCALAPPDATA%\lbf` and adds that folder to your PATH, so `lbf` works
-straight away in that window and in new ones, in PowerShell and in Command
-Prompt alike. It replaces an `lbf.exe` an earlier install left there. Run it
-again to reinstall, even while lbf is running. Then run `lbf login`.
+rights or Git are needed.
 
-On Windows lbf is a PowerShell script. Typed in PowerShell, `lbf` runs
-`lbf.ps1` itself, so `$id = lbf new-id` and PowerShell's quoting work as for
-any command; Command Prompt runs `lbf.cmd`, which starts Windows PowerShell on
-`lbf.ps1`.
+Imperial's managed Windows computers block a downloaded, unsigned `lbf.exe`, so
+the script builds lbf on the computer itself. It puts Go in `%LOCALAPPDATA%\go`
+if it is not there already, ignoring any other Go on the computer, builds the
+release's source into `%LOCALAPPDATA%\lbf\lbf.exe`, and adds that folder to your
+PATH, so `lbf` works straight away in that window and in new ones, in PowerShell
+and in Command Prompt. Run it again to reinstall, then run `lbf login`. If
+Windows blocks the new `lbf.exe`, note the Defender rule its notice names.
 
-PowerShell runs scripts only if its execution policy allows them, and Windows
-ships refusing them. If nothing else has set it, the installer sets the policy
-for your account to `RemoteSigned` (local scripts run, downloaded ones must be
-signed) and says so. If your organisation's Group Policy allows only signed
-scripts (`AllSigned` or `Restricted`), the installer stops without installing
-anything and says to ask IT to allow `RemoteSigned` for your account; lbf
-never tries to get round Group Policy.
+Set `LBF_VERSION` to a release, branch or commit to build that instead. Anything
+but a release reports itself as a development build, which does not check for
+updates and which `lbf upgrade` refuses.
 
-## Windows trial: lbf built on the computer itself
-
-On the `try-go-install` branch only. This tests whether Defender lets an
-`lbf.exe` built on the computer itself run, where it blocked the downloaded
-one. In PowerShell:
-
-```powershell
-[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; irm https://raw.githubusercontent.com/ImperialCollegeLondon/lbf-cli/try-go-install/scripts/install-go.ps1 | iex
-```
-
-It puts Go in `%LOCALAPPDATA%\go`, ignoring any other Go on the computer, builds
-`lbf.exe` into `%LOCALAPPDATA%\lbf`, removes `lbf.ps1` and `lbf.cmd` from an
-earlier install, and runs `lbf version`. No admin rights or Git are needed.
-Set `LBF_REF` to a commit to build that instead of the branch. A build made
-this way reports itself as a development build, so it does not check for
-updates and `lbf upgrade` refuses; run the command again to rebuild. If Windows
-blocks the new `lbf.exe`, note the Defender rule its notice names. The normal
-install command in the README puts the PowerShell lbf back.
+Up to v0.4.0, lbf on Windows was a PowerShell script. `lbf upgrade` moves such
+an install to `lbf.exe` the next time lbf runs, and so does the install command.
+Sign in again with `lbf login` afterwards.
 
 ## macOS and Linux
 
@@ -58,13 +38,14 @@ startup files alone.
 
 ## What the installers check
 
-Both installers check the download against the release's `SHA256SUMS` before
-installing it, as `lbf upgrade` does. On macOS and Linux they and `lbf upgrade`
-fetch the build for the machine's own processor, even from a terminal emulated
-on Arm; `lbf.ps1` runs on any Windows processor.
+On macOS and Linux the installer and `lbf upgrade` check the download against the
+release's `SHA256SUMS`, and fetch the build for the machine's own processor, even
+from a terminal emulated on Arm. On Windows the installer checks Go against the
+checksum go.dev publishes, and Go checks lbf's source and everything it is built
+from against Go's public checksum database.
 
-Binaries, `lbf.ps1`, and the Windows exes earlier installs used are also
-attached to each [release](https://github.com/ImperialCollegeLondon/lbf-cli/releases).
+Binaries are also attached to each
+[release](https://github.com/ImperialCollegeLondon/lbf-cli/releases).
 
 ## Update
 
@@ -72,9 +53,7 @@ attached to each [release](https://github.com/ImperialCollegeLondon/lbf-cli/rele
 lbf upgrade
 ```
 
-On Windows this replaces `lbf.ps1` with the release's, checked against
-`SHA256SUMS`; an install that still has `lbf.exe` gets the newer exe, and the
-install command above moves it to `lbf.ps1`.
+On Windows this builds the new release with the Go the installer fetched.
 
 lbf checks for a newer release at most once an hour and prints a warning after
 any command when it is out of date. Set `LBF_NO_UPDATE_CHECK=1` to turn the
@@ -85,11 +64,13 @@ running one is offered the release that follows it.
 
 Run `lbf logout` first to delete saved sign-ins.
 
-Windows: delete the `%LOCALAPPDATA%\lbf` folder (it holds `lbf.ps1` and
-`lbf.cmd`) and remove that folder from your user PATH (Start menu, "Edit
-environment variables for your account"). The installer may have let your
-account run local scripts; `Set-ExecutionPolicy -Scope CurrentUser Undefined`
-in Windows PowerShell undoes that, if nothing else of yours needs it.
+Windows: run `& "$env:LOCALAPPDATA\go\bin\go.exe" clean -cache -modcache` in
+PowerShell to delete what Go downloaded and built, unless you use Go for
+something else, then delete the `%LOCALAPPDATA%\lbf` and `%LOCALAPPDATA%\go`
+folders and remove the first from your user PATH (Start menu, "Edit environment
+variables for your account"). The PowerShell lbf's installer may have let your
+account run local scripts; `Set-ExecutionPolicy -Scope CurrentUser Undefined` in
+Windows PowerShell undoes that, if nothing else of yours needs it.
 
 macOS / Linux: delete `~/.local/bin/lbf` (or the file in `LBF_INSTALL_DIR`).
 The PATH line the installer added to your startup files can stay or be removed.

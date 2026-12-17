@@ -1,0 +1,94 @@
+name: windows-install
+
+# Installs, moves from the PowerShell lbf, and upgrades on Windows, as a user would.
+on:
+  push:
+    branches: [main]
+    paths: ['cmd/**', 'profiles/**', 'scripts/**', 'go.mod', 'go.sum', '.github/**']
+  pull_request:
+    paths: ['cmd/**', 'profiles/**', 'scripts/**', 'go.mod', 'go.sum', '.github/**']
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        # powershell is Windows PowerShell 5.1, what Imperial's PCs run; pwsh is PowerShell 7.
+        shell: [powershell, pwsh]
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    env:
+      LBF_NO_UPDATE_CHECK: "1"
+      LBF_TEST_INSTALL_FROM: http://127.0.0.1:8765
+      LBF_VERSION: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Move from the PowerShell lbf
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA 'lbf'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item scripts/lbf.ps1 $dir
+          Set-Content (Join-Path $dir 'lbf.cmd') '@exit /b 1'
+          Start-Process -FilePath python -ArgumentList '-m http.server 8765 --bind 127.0.0.1 --directory scripts' -WindowStyle Hidden
+          for ($i = 0; $i -lt 60; $i++) {
+            try { Invoke-WebRequest "$env:LBF_TEST_INSTALL_FROM/install.ps1" -UseBasicParsing | Out-Null; break } catch { Start-Sleep 1 }
+          }
+          & (Join-Path $dir 'lbf.ps1')
+          Get-ChildItem $dir | Format-Table Name, Length
+          if (-not (Test-Path (Join-Path $dir 'lbf.exe'))) { throw 'lbf.exe is missing' }
+          foreach ($f in 'lbf.ps1', 'lbf.cmd') { if (Test-Path (Join-Path $dir $f)) { throw "$f is still there" } }
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if (($userPath -split ';') -notcontains $dir) { throw "the user PATH is $userPath" }
+          Add-Content $env:GITHUB_PATH $dir -Encoding utf8
+          $global:LASTEXITCODE = 0
+
+      - name: Use lbf from PowerShell
+        run: |
+          $picked = (Get-Command lbf).Source
+          if ($picked -notlike '*\lbf\lbf.exe') { throw "PowerShell picked $picked" }
+          $id = lbf new-id
+          if ($id -isnot [string] -or $id -notmatch '^[0-9]{8}-[a-z]+-[a-z]+-[0-9a-f]{4}$') { throw "new-id printed $id" }
+          New-Item -ItemType Directory -Force 'test data\run 1' | Out-Null
+          Set-Content 'test data\run 1\a.csv' "a,b`n1,2"
+          $j = lbf publish 'test data\run 1' --dry-run --json --id $id | ConvertFrom-Json
+          if ($LASTEXITCODE -or $j.id -ne $id) { throw "publish --json printed $j" }
+          lbf fetch ../x
+          if ($LASTEXITCODE -ne 1) { throw "a failing fetch exited $LASTEXITCODE" }
+          $global:LASTEXITCODE = 0
+
+      - name: Use lbf from cmd.exe
+        shell: cmd
+        run: |
+          for /f "delims=" %%i in ('lbf new-id') do set ID=%%i
+          if "%ID%"=="" exit /b 1
+          lbf publish "test data\run 1" --dry-run --id %ID% || exit /b 1
+
+      - name: Reinstall over the installed lbf
+        run: |
+          Invoke-Expression (Get-Content -Raw scripts/install.ps1)
+          lbf version
+          if ($LASTEXITCODE) { exit 1 }
+
+      # An lbf that says it is v0.3.0 builds the latest release in its own place.
+      - name: Upgrade
+        run: |
+          $exe = Join-Path $env:LOCALAPPDATA 'lbf\lbf.exe'
+          & (Join-Path $env:LOCALAPPDATA 'go\bin\go.exe') build '-ldflags=-X main.version=v0.3.0' -o $exe ./cmd/lbf
+          if ($LASTEXITCODE) { exit 1 }
+          $before = lbf version
+          if ($before -ne 'lbf v0.3.0') { throw "lbf version printed $before" }
+          lbf upgrade
+          if ($LASTEXITCODE) { exit 1 }
+          $after = lbf version
+          $after
+          if ($after -eq $before -or $after -notmatch '^lbf v\d+\.\d+\.\d+$') { throw "after the upgrade lbf version printed $after" }
