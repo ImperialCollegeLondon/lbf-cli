@@ -66,8 +66,9 @@ lbf publish results/ --container silver \
     --profile profiles/minimal-silver/0.1.0
 ```
 
-A profile is one JSON Schema: the dataset's properties, which files it has, and
-what its CSV and JSON files hold. The dataset keeps each schema it met; `lbf profiles check <dir>` checks one before
+A profile is a [MASP](https://github.com/Language-Research-Technology/ro-crate-masp) profile crate, which
+RO-Crate editors read too: the dataset's properties, which files it has, and
+what its CSV and JSON files hold. The dataset keeps each profile it met; `lbf profiles check <dir>` checks one before
 anyone publishes against it. `--dry-run` validates and prints the crate without
 signing in. A publish that fails partway is finished by running it again with `--id`.
 

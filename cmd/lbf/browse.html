@@ -77,7 +77,7 @@ const size = n => { const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n
 const when = v => /^\d{4}-\d\d-\d\dT/.test(v) ? v.replace("T", " ").replace(/\.\d+/, "").replace(/Z$/, " UTC").replace(/([+-]\d\d:\d\d)$/, " $1") : v;
 const isURL = v => /^(https?:|mailto:)/.test(String(v));
 const short = v => String(v).split(", ").map(x => {
-  const m = x.match(/^https:\/\/github\.com\/[^/]+\/[^/]+\/tree\/[^/]+\/profiles\/(.+)$/) || x.match(/^https?:\/\/(?:w3id\.org\/|schema\.org\/)(.+)$/);
+  const m = x.match(/^https:\/\/github\.com\/[^/]+\/[^/]+\/tree\/[^/]+\/profiles\/(.+)$/) || x.match(/^https:\/\/raw\.githubusercontent\.com\/.+\/profiles\/(.+)\/ro-crate-metadata\.json#profile$/) || x.match(/^https?:\/\/(?:w3id\.org\/|schema\.org\/)(.+)$/);
   return m ? m[1] : x.replace(/^mailto:/, "");
 }).join(", ");
 const display = x => labels[x] ?? short(when(String(x)));

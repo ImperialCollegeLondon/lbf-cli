@@ -16,90 +16,76 @@ and record a new decision here.
   earlier lbf versions wrote and lbf still reads. lbf records only what it saw
   or was told: the uploader is the `creator`, and the run has no `endTime`,
   since lbf never sees the run.
-- **A profile is JSON Schema over the crate itself, and over nothing else.**
-  Bronze 0.4.0 checked a view only lbf used (`data` for the files beside
-  `crate` for its metadata), so profile authors learned lbf's names rather
-  than RO-Crate's. From 0.7.0 a profile checks the crate's root with what it
-  refers to written inside it, so what a crate stores, what a profile checks
-  and what RO-Crate tools read share one vocabulary. 0.7.0 still checked the
-  properties given apart, against a second schema at `$defs/properties` that
-  only lbf knew to apply. From 0.8.0 a profile is one schema over one document.
-- **A profile author reads one file, and lbf lays the crate's root out
-  itself.** A crate is a flat list of entities that refer to one another by
-  `@id`, and JSON Schema cannot follow a reference, so the root is checked
-  with each entity it refers to written in place of the reference. The rule is
-  fixed and short: an `@id` is as the crate writes it; an entity the crate
-  does not hold, or one already being written, stays a reference; `hasPart`,
-  `conformsTo`, `isBasedOn`, `mentions`, `instrument`, `object` and
-  `hasResource` are always lists; `additionalProperty` is keyed by name; and
-  `hasPart` lists the published files, not the schemas the dataset keeps.
-  0.7.0 and the first 0.8.0 drafts stated this as a JSON-LD frame,
-  `frame.json`, beside `profile.json`, which json-gold applied. It was a
-  second file in a second language that no profile author wrote, yet each had
-  to learn it to read a profile. It also could not give the whole layout,
-  since the files joined after framing, and json-gold's framing follows an
-  earlier draft of JSON-LD 1.1 Framing, so another processor was not sure to
-  give the same tree. It rewrote an `@id` under a prefix of the RO-Crate
-  context too, so a profile saw `profrole:schema` where the crate says
-  `http://www.w3.org/ns/dx/prof/role/schema`. The layout is still part of bronze's version.
-- **What a file holds is checked through its `text`, with JSON Schema's own
-  `contentSchema`.** `text` is schema.org's word for a work's content and is in
-  the RO-Crate context, and `contentMediaType` with `contentSchema` is how JSON
-  Schema describes a document held in a string, so a profile stays one file with
-  no keyword of lbf's. This widens "over nothing else" above to the files
-  themselves. JSON Schema says a bad document must not fail the schema around it,
-  so lbf checks the crate first and then each file the profile's rules match,
-  rather than switching on the library's content assertions, which merge the two
-  and need the whole file in memory. A table is read a row at a time, so a
-  `contentSchema` for one may only describe its rows and `minItems`. A layout file
-  of globs and a schema file named after each table were tried and dropped: each
-  was a format only lbf knew, and `contains` with `unevaluatedItems` says the same.
-- **A profile with a part nothing would check is refused, not warned about.**
-  JSON Schema passes over a keyword it does not know, and draft-07 passes over
-  everything beside a `$ref`, so a misspelt or misplaced rule let any dataset
-  through. `profiles/profile.schema.json` states what a profile may hold, as JSON
-  Schema 2020-12 does for schemas, and lbf checks every profile against it as it
-  loads. Only 2020-12 is accepted, since earlier drafts lack `unevaluatedItems`
-  and `contentSchema` too.
-- **A bronze version stays usable while the crate is laid out as it expects.**
-  0.9.0 adds `text` and changes nothing 0.8.0 checks, so lbf holds both, and a
-  profile built on 0.8.0 need not change. A version that lays the root out
-  differently ends this for those before it.
+- **A profile is a MASP profile crate.** RO-Crate has no standard for rules a
+  program can check. [MASP](https://github.com/Language-Research-Technology/ro-crate-masp)
+  is the nearest to one: its rules are entities of an RO-Crate, Crate-O and NovaCrate
+  read them, and NovaCrate expects RO-Crate to adopt it. Bronze 0.4.0 to 0.9.0 were
+  JSON Schema, over a view of the crate only lbf laid out, so no other tool could use
+  one. MASP calls itself a prototype and may change (its
+  [#47](https://github.com/Language-Research-Technology/ro-crate-masp/issues/47) would replace
+  patterns in `value` with `sh:pattern`); a dataset keeps the profile it met, and a
+  profile version never changes, so a change needs new versions and not old datasets.
+  What it costs: a profile is two to four times as long, has no conditions over the crate, and
+  a schema written for something else can no longer be one.
+- **lbf checks MASP itself, and agrees with MASP's own validator.** That validator is
+  JavaScript, needs Node and the network, and says only that the root is not valid,
+  where lbf names the flag to fix. So `masp.go` follows its rules, and a test run with
+  `LBF_MASP=1` compares their verdicts. lbf also checks that the root itself meets the
+  root's class, which the validator infers from a count.
+- **Beyond MASP, lbf adds only what other tools can pass over.** A number's range is
+  SHACL's `sh:minInclusive` and its like, as MASP's counts are SHACL's.
+- **What a file holds is a JSON Schema its class `conformsTo`.** MASP's requirements
+  name a `conformsTo` on a table's schema as the way to check part of a crate. lbf
+  writes `conformsTo` on a file only when it is about to check the file, so the crate
+  never claims what nobody looked at, and a MASP tool without the file can still
+  see the claim is there. The schema is a file beside the profile, not inside it, since
+  MASP has no place for one. A table is read a row at a time, so its schema may only describe
+  its rows and `minItems`.
+- **A profile with a part nothing would check is refused, not warned about.** MASP's
+  validator passes over a term it does not know, a rule the schema's `hasPart` does
+  not list, and a `PropertyValue` without `sh:minCount`, so a slip let any dataset through. lbf names
+  what each kind of rule may hold and refuses the rest. It also refuses a rule that would misjudge
+  what every crate holds: a closed list of files with no room for the profiles the
+  dataset keeps, or a root's class that a derived dataset's parent also fits.
+  `profiles/contents.schema.json` does the same for a file's schema.
+- **A bronze version lbf does not hold ends the profiles built on it.** lbf holds one
+  bronze, and 0.10.0 shares no format with those before it. `profiles/bronze/0.8.0` and
+  `0.9.0` stay in the repository because published crates name their URLs.
 - **A property a profile declares is a term of the crate's root.** A profile
-  declares a property by listing it in its own `properties`, beside `hasPart` and
-  `mentions`. Before bronze 0.9.0, naming it in `required` or a condition was
-  enough, so lbf searched the whole schema for names and could miss its type; now
-  one used without being declared is refused. lbf writes it on
+  declares a property with a rule on the root's class for a term lbf does not write
+  there itself. lbf writes it on
   the dataset under that name, maps the name in the crate's `@context` to
   [docs/properties.md](properties.md)`#<name>`, and defines the term in the
-  crate as an `rdf:Property` with the profile's `title` and `description`, as
-  RO-Crate asks of an ad hoc term. So a property's schema is as flat as what a
-  publisher or a form gives, and a profile can tie a property to the rest of
-  the crate. One namespace holds every property, so a name means the same
+  crate as an `rdf:Property` with the rule's `name` and `description`, as
+  RO-Crate asks of an ad hoc term. So a property is as flat as what a
+  publisher or a form gives. One namespace holds every property, so a name means the same
   whichever profile declares it. A name RO-Crate's context already defines is refused, since the
   crate could not give it another meaning.
 - **A property's type and unit are its profile's.** `--property` gives text;
-  the profile's `type` makes it a number or true/false in the crate. A
-  property whose schema has a `value` of its own is a quantity, schema.org's
-  `QuantitativeValue`: the value is typed by `value`'s schema, and its
-  `unitCode` (a unit's URL, such as QUDT's) and `unitText` are what the schema
-  fixes them to with `const`. `lbf fetch --json` gives properties back as
+  the rule's range makes it a number or true/false in the crate. A
+  property whose range is a class of schema.org's `QuantitativeValue` is a quantity: the
+  class's `value` rule types it, and its `unitCode` (a unit's URL, such as QUDT's)
+  and `unitText` are the one value the class allows. `lbf fetch --json` gives properties back as
   text, as a `--provenance` file takes them.
-- **A dataset keeps the exact schemas it met, as files.** Each is
-  `ro-crate-profiles/<name>/<version>/profile.json` beside the published folder,
-  a `File` with its `sha256`, linked from `conformsTo` through the Profiles
-  Vocabulary (`hasResource`, a `ResourceDescriptor` in the schema role,
-  `hasArtifact`), as an RO-Crate profile crate describes its own. The files are
-  in the root's `hasPart`, which RO-Crate requires of every file and which
-  earlier lbf versions can still fetch; profiles see only the published files
-  there. A schema that changed under the same `$id` is therefore a different
+- **A dataset keeps the exact profiles it met, as files.** Each is
+  `ro-crate-profiles/<name>/<version>/ro-crate-metadata.json` beside the published folder,
+  with the schemas its files conform to, each a `File` with its `sha256`, linked from
+  `conformsTo` through the Profiles Vocabulary (`hasResource`, a `ResourceDescriptor`
+  in the schema or validation role, `hasArtifact`). The files are in the root's `hasPart`, which
+  RO-Crate requires of every file and which earlier lbf versions can still fetch.
+  A profile that changed under the same ID is therefore a different
   file, and resuming a publish with it is refused. `ro-crate-` matches
   `ro-crate-metadata.json`, and a published folder of that name is refused;
   `profiles` alone is a common folder name in cell painting.
-- **A profile's `$id` ends in `/<name>/<version>`, and a version never
-  changes.** The name and version say where the dataset keeps the schema. IDs
-  are GitHub URLs of the folder holding the profile, as bronze's is, so they
-  resolve without registering a namespace.
+- **A profile's ID names `/<name>/<version>`, and a version never
+  changes.** The name and version say where the dataset keeps the profile. An ID is the
+  URL of the profile crate's own file on `raw.githubusercontent.com`, with `#profile`, so it
+  resolves without registering a namespace and an editor in a browser can load it:
+  a `github.com` page does not allow other origins, and GitHub answers for a folder
+  with a page or an error. `#profile` keeps the profile and the file that
+  describes it two entities.
+- **A profile crate is RO-Crate 1.2, though a dataset's is 1.3.** Crate-O's library
+  holds no 1.3 context, and fails to build a form from a profile that uses it.
 - **What a publisher states is one record: a name, description, parent,
   instruments and properties.** The flags, the `--provenance` file and
   `lbf fetch --json` all use it. Flags give values (`--property`) and links
@@ -107,8 +93,15 @@ and record a new decision here.
   lbf fills a missing name and description. Richer metadata travels as a crate
   of its own inside the published folder, which lbf publishes as a file and
   never merges.
-- **lbf states only what it knows.** The licence is an entity with a name,
-  as RO-Crate asks. A file's `encodingFormat` comes from a fixed table of
+- **lbf adds no property of its own.** Before bronze 0.10.0 it added the
+  subscription's name and ID, which nobody asked for, and
+  `source_path`, a path on the publisher's computer with their username in it.
+  Reading an earlier crate back leaves the three out, so those names stay refused.
+  A property's entity is `#property-<name>`, so no other name clashes with one of lbf's.
+- **lbf states only what it knows.** The licence is an entity with a name
+  and description, as RO-Crate asks; bronze requires both, since a licence is
+  otherwise any named `CreativeWork`, as a crate's schemas and profiles are. It
+  requires a version of each profile for the same reason. A file's `encodingFormat` comes from a fixed table of
   extensions, not the operating system's, so a crate is the same wherever it is
   written; a file whose type is not in the table has none. Without a known
   uploader the crate has no `creator`, rather than an invented one, so bronze

@@ -169,7 +169,7 @@ func TestPublishSurvivesALostCommitResponse(t *testing.T) {
 			return r.Method == http.MethodPut && r.URL.Query().Get("comp") == "blocklist"
 		},
 		"crate": func(r *http.Request) bool {
-			return r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/"+crateName)
+			return r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/"+crateName) && !strings.Contains(r.URL.Path, "/"+profilesDir+"/")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -264,14 +264,14 @@ func TestInterruptedPublishSaysWhetherTheCrateLanded(t *testing.T) {
 			tg := emulator(t, uploadPerms)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
+			pub := prepared(t, dataset(t, map[string]string{"a.txt": "a"}), newID(), provenanceFlags{})
 			interruptOnceStored := func(r *http.Request) bool {
-				if r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, c.path) && r.URL.Query().Get("comp") != "block" {
+				if r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, pub.ID+c.path) && r.URL.Query().Get("comp") != "block" {
 					cancel()
 					return true
 				}
 				return false
 			}
-			pub := prepared(t, dataset(t, map[string]string{"a.txt": "a"}), newID(), provenanceFlags{})
 			err := upload(ctx, lossy(t, tg, interruptOnceStored), pub)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("got %v", err)

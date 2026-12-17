@@ -5,9 +5,7 @@ import (
 	"cmp"
 	_ "embed"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"maps"
 	"math"
 	"math/big"
 	"net/url"
@@ -32,10 +30,11 @@ var versionFolder = regexp.MustCompile(`^v?[0-9]+(\.[0-9]+){0,2}$`)
 
 var profileSlug = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
-var bronzeProfileJSON = profiles.Bronze
-
-// Where a dataset keeps the schemas it was checked against, beside the published folder.
+// Where a dataset keeps the profiles it was checked against, beside the published folder.
 const profilesDir = "ro-crate-profiles"
+
+// What lbf checked profiles as before bronze 0.10.0.
+const jsonSchemaProfile = "profile.json"
 
 // Where the properties profiles declare are terms, which a crate's @context maps their names to.
 const propertyTerms = "https://github.com/ImperialCollegeLondon/lbf-cli/blob/main/docs/properties.md#"
@@ -44,130 +43,194 @@ const propertyTerms = "https://github.com/ImperialCollegeLondon/lbf-cli/blob/mai
 var propertyName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
 type rule struct {
-	id, title, parent string
-	name, version     string
-	raw               []byte
-	schema            *jsonschema.Schema
-	compiler          *jsonschema.Compiler
+	id, title     string
+	parents       []string
+	name, version string
+	raw           []byte
+	masp          *maspRules
+	contents      []contentRule
 }
 
-// The schema file a dataset carries for this profile.
-func (r rule) file() string { return profilesDir + "/" + r.name + "/" + r.version + "/profile.json" }
+// The folder a dataset keeps this profile in, and the profile crate there.
+func (r rule) folder() string { return profilesDir + "/" + r.name + "/" + r.version + "/" }
 
-// The profiles named and every profile they build on through $ref, bronze first; ID is the last named.
+func (r rule) file() string { return r.folder() + crateName }
+
+func (r rule) sameAs(o rule) bool {
+	return bytes.Equal(r.raw, o.raw) && slices.EqualFunc(r.contents, o.contents, func(a, b contentRule) bool {
+		return a.url == b.url && bytes.Equal(a.raw, b.raw)
+	})
+}
+
+// The profiles named and every profile they build on, bronze first; ID is the last named.
 type profile struct {
 	ID    string
 	rules []rule
 }
 
-// Profiles are registered by $id so `$ref` between siblings and bronze resolves without the network.
-func loadProfile(dir string) (*profile, error) {
-	bronzeID, _, err := schemaHead(bronzeProfileJSON)
+type profileSource struct {
+	path  string
+	raw   []byte
+	graph *graph
+	head  profileHead
+}
+
+func readProfile(path string, raw []byte) (profileSource, error) {
+	g, err := readGraph(raw)
 	if err != nil {
-		return nil, err
+		return profileSource{}, err
 	}
-	docs := map[string][]byte{bronzeID: bronzeProfileJSON}
-	parents := map[string]string{}
+	head, err := headOf(g)
+	return profileSource{path, raw, g, head}, err
+}
+
+// A profile's isProfileOf is found among bronze and the profiles beside it, without the network.
+func loadProfile(dir string) (*profile, error) {
+	bronze, err := readProfile("", profiles.Bronze)
+	if err != nil {
+		return nil, fmt.Errorf("lbf's bronze profile: %w", err)
+	}
+	known := map[string]profileSource{bronze.head.id: bronze}
+	target := bronze.head.id
 	var skipped []string
-	paths := map[string]string{bronzeID: bronzeID}
-	for _, raw := range profiles.EarlierBronze {
-		id, _, err := schemaHead(raw)
-		if err != nil {
-			return nil, err
-		}
-		docs[id], paths[id] = raw, id
-	}
-	ours := slices.Collect(maps.Keys(docs))
-	targetID := bronzeID
 
 	if dir != "" {
 		if dir, err = filepath.Abs(dir); err != nil {
 			return nil, err
 		}
-		target := filepath.Join(dir, "profile.json")
+		file := filepath.Join(dir, crateName)
 		if info, err := os.Stat(dir); err == nil && !info.IsDir() {
-			target = dir
+			file = dir
 		}
-		for _, path := range append(profilesBeside(target), target) {
-			var id, ref string
+		for _, path := range append(profilesBeside(file), file) {
+			var src profileSource
 			raw, err := os.ReadFile(path)
 			if err == nil {
-				id, ref, err = schemaHead(raw)
+				src, err = readProfile(path, raw)
 			}
-			if err != nil && path != target {
+			switch {
+			case err != nil && path != file:
 				skipped = append(skipped, fmt.Sprintf("%s (%v)", path, err))
 				continue
+			case err != nil:
+				return nil, cmp.Or(earlierProfile(file), fmt.Errorf("%s: %w", path, err))
 			}
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", path, err)
-			}
-			if slices.Contains(ours, id) && path != target {
+			id := src.head.id
+			if id == bronze.head.id && path != file {
 				continue
 			}
-			if slices.Contains(ours, id) {
-				return nil, fmt.Errorf("%s: $id %s is lbf's bronze profile, which only lbf defines", path, id)
+			if id == bronze.head.id {
+				return nil, fmt.Errorf("%s: %s is lbf's bronze profile, which only lbf defines", path, id)
 			}
-			if have, ok := docs[id]; ok && paths[id] != path && !bytes.Equal(have, raw) {
-				return nil, fmt.Errorf("%s and %s both have the $id %s but differ; a profile version never changes, so give one a new version", paths[id], path, id)
+			if have, ok := known[id]; ok && have.path != path && !bytes.Equal(have.raw, raw) {
+				return nil, fmt.Errorf("%s and %s are both %s but differ; a profile version never changes, so give one a new version", have.path, path, id)
 			}
-			docs[id], parents[id], paths[id] = raw, ref, path
-			if path == target {
-				targetID = id
+			known[id] = src
+			if path == file {
+				target = id
 			}
 		}
 	}
 
-	var chain []string
-	for id := targetID; id != "" && id != bronzeID && !slices.Contains(chain, id); id = parents[id] {
-		if parent := parents[id]; parent != "" && docs[parent] == nil {
-			return nil, missingParent(paths[id], parent, bronzeID, skipped)
+	p := &profile{ID: target}
+	seen := map[string]bool{}
+	var add func(string) error
+	add = func(id string) error {
+		if seen[id] {
+			return nil
 		}
-		chain = append([]string{id}, chain...)
-	}
-	ids := append([]string{bronzeID}, chain...)
-
-	c := jsonschema.NewCompiler()
-	c.AssertFormat()
-	registerTables(c)
-	for id, raw := range docs {
-		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+		seen[id] = true
+		src := known[id]
+		for _, parent := range src.head.parents {
+			if _, ok := known[parent]; !ok {
+				return missingParent(src.path, parent, bronze.head.id, skipped)
+			}
+			if err := add(parent); err != nil {
+				return err
+			}
+		}
+		r, err := src.rule()
+		if err == nil {
+			err = p.declarationProblem(r)
+		}
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", paths[id], err)
+			return fmt.Errorf("profile %s (%s): %w", id, cmp.Or(src.path, "lbf's own"), err)
 		}
-		if err := c.AddResource(id, doc); err != nil {
-			return nil, fmt.Errorf("%s: %w", paths[id], err)
-		}
-	}
-	p := &profile{ID: targetID}
-	for _, id := range ids {
-		if problems := profileProblems(docs[id]); len(problems) > 0 {
-			return nil, fmt.Errorf("profile %s (%s) is not one lbf can check:\n  %s", id, paths[id], strings.Join(problems, "\n  "))
-		}
-		sch, err := c.Compile(id)
-		if err != nil {
-			return nil, fmt.Errorf("profile %s (%s): %w", id, paths[id], err)
-		}
-		r := rule{id: id, title: sch.Title, parent: parents[id], raw: docs[id], schema: sch, compiler: c}
-		r.name, r.version, _ = nameAndVersion(id)
 		p.rules = append(p.rules, r)
-		if err := p.declarationProblem(r); err != nil {
-			return nil, fmt.Errorf("profile %s (%s): %w", id, paths[id], err)
+		return nil
+	}
+	for _, id := range []string{bronze.head.id, target} {
+		if err := add(id); err != nil {
+			return nil, err
 		}
 	}
 	return p, nil
 }
 
-// A profile built on another bronze than this lbf's was written for another version of lbf.
+// What to do with a folder holding only a profile written for an earlier lbf.
+func earlierProfile(file string) error {
+	old := filepath.Join(filepath.Dir(file), jsonSchemaProfile)
+	if filepath.Base(file) == jsonSchemaProfile {
+		old = file
+	} else if _, err := os.Stat(file); err == nil {
+		return nil
+	}
+	if _, err := os.Stat(old); err != nil {
+		return nil
+	}
+	return fmt.Errorf("%s is a JSON Schema profile, which lbf checked before bronze 0.10.0; give the profile a new version written as a MASP profile crate, %s, as docs/publishing.md describes", old, crateName)
+}
+
 func missingParent(path, parent, bronzeID string, skipped []string) error {
 	if name, version, err := nameAndVersion(parent); err == nil && name == "bronze" {
 		_, have, _ := nameAndVersion(bronzeID)
-		return fmt.Errorf("%s builds on bronze %s, but this lbf checks bronze %s, which lays the crate out differently; give the profile a new version whose $ref is %s", path, version, have, bronzeID)
+		return fmt.Errorf("%s builds on bronze %s, but this lbf checks bronze %s; give the profile a new version whose isProfileOf is %s", path, version, have, bronzeID)
 	}
 	err := fmt.Errorf("%s builds on %s, which is neither lbf's bronze profile %s nor a profile beside it", path, parent, bronzeID)
 	if len(skipped) > 0 {
 		err = fmt.Errorf("%w; these could not be read: %s", err, strings.Join(skipped, ", "))
 	}
 	return err
+}
+
+func (src profileSource) rule() (rule, error) {
+	r := rule{id: src.head.id, title: src.head.name, parents: src.head.parents, raw: src.raw}
+	r.name, r.version, _ = nameAndVersion(r.id)
+	var problems []string
+	r.masp, problems = readRules(src.graph)
+	if r.masp != nil {
+		problems = append(problems, r.masp.misjudged(r)...)
+	}
+	if r.masp != nil && len(problems) == 0 {
+		r.contents, problems = readContents(src, r.masp)
+	}
+	if len(problems) > 0 {
+		slices.Sort(problems)
+		return rule{}, fmt.Errorf("is not one lbf can check:\n  %s", strings.Join(slices.Compact(problems), "\n  "))
+	}
+	return r, nil
+}
+
+// Whether the rules refuse what every crate lbf writes holds: the profiles a dataset keeps, and a derived dataset's parent.
+func (m *maspRules) misjudged(r rule) []string {
+	var problems []string
+	kept := map[string]any{}
+	raw, _ := json.Marshal(fileEntity(localFile{Rel: r.file(), Size: 1}))
+	_ = json.Unmarshal(raw, &kept)
+	parent := map[string]any{"@id": "#source", "@type": "Dataset", "identifier": "20260101-a-b-0000", "name": "20260101-a-b-0000"}
+	c := newChecker(&graph{byID: map[string]map[string]any{refID(kept): kept, refID(parent): parent}})
+	for _, p := range m.root.rules {
+		if p.label != "hasPart" || len(p.classes)+len(p.entities)+len(p.primitives) == 0 {
+			continue
+		}
+		if !c.inRange(map[string]any{"@id": refID(kept)}, p) {
+			problems = append(problems, p.id+": refuses the profiles every dataset keeps in "+profilesDir+"/; add a class to its rangeIncludes whose @id matches /^"+profilesDir+`\//`)
+		}
+	}
+	if m.root.max != noLimit && c.valid(parent, m.root) {
+		problems = append(problems, m.root.id+": also describes a derived dataset's parent, so its sh:maxCount would refuse one; require something only the dataset has, such as datePublished")
+	}
+	return problems
 }
 
 // Whether lbf writes a term at the crate's root itself, so a profile naming it checks the crate rather than declares a property.
@@ -177,34 +240,12 @@ func rootTerm(name string) bool {
 	return flag || set || strings.HasPrefix(name, "@")
 }
 
-// The properties a profile declares: every name under its own properties that lbf does not write at the crate's root itself.
-func declared(s *jsonschema.Schema) map[string]*jsonschema.Schema {
-	out := map[string]*jsonschema.Schema{}
-	if s != nil {
-		for name, sub := range s.Properties {
-			if !rootTerm(name) {
-				out[name] = sub
-			}
-		}
-	}
-	return out
-}
-
-// Every name a schema gives of the object it checks, in itself and each subschema that checks the same object.
-func named(s *jsonschema.Schema, seen map[*jsonschema.Schema]bool) []string {
-	if s == nil || seen[s] {
+// The properties a profile declares: every rule on the root's class for a term lbf does not write there itself.
+func (r rule) declared() []*propertyRule {
+	if r.masp == nil {
 		return nil
 	}
-	seen[s] = true
-	names := slices.Concat(s.Required, slices.Collect(maps.Keys(s.Properties)))
-	for name, more := range s.DependentRequired {
-		names = append(append(names, name), more...)
-	}
-	subs := slices.Concat([]*jsonschema.Schema{s.Ref, s.If, s.Then, s.Else, s.Not}, s.AllOf, s.AnyOf, s.OneOf, slices.Collect(maps.Values(s.DependentSchemas)))
-	for _, sub := range subs {
-		names = append(names, named(sub, seen)...)
-	}
-	return names
+	return slices.DeleteFunc(slices.Clone(r.masp.root.rules), func(p *propertyRule) bool { return rootTerm(p.label) })
 }
 
 //go:embed ro-crate-1.3-context.json
@@ -219,102 +260,44 @@ var roCrateTerms = sync.OnceValue(func() map[string]any {
 	return doc.Context
 })
 
-var profileSchema = sync.OnceValue(func() *profile {
-	const id = "https://github.com/ImperialCollegeLondon/lbf-cli/blob/main/profiles/profile.schema.json"
-	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(profiles.Schema))
-	if err != nil {
-		panic(err)
-	}
-	c := jsonschema.NewCompiler()
-	if err := c.AddResource(id, doc); err != nil {
-		panic(err)
-	}
-	return &profile{ID: id, rules: []rule{{id: id, schema: c.MustCompile(id), compiler: c}}}
-})
+// What lbf records of a file before it is stored, so what a profile can check.
+var fileTerms = []string{"@id", "@type", "name", "contentSize", "encodingFormat", conformsLabel}
 
-// What in a profile nothing would check, found by the schema every profile must meet.
-func profileProblems(raw []byte) []string {
-	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
-	if err != nil {
-		return []string{err.Error()}
-	}
-	meta := profileSchema()
-	pr := message.NewPrinter(language.English)
-	var out []string
-	var read func(error)
-	read = func(err error) {
-		e, ok := err.(*jsonschema.ValidationError)
-		if !ok {
-			return
-		}
-		at := "/" + strings.Join(e.InstanceLocation, "/")
-		extra, names := e.ErrorKind.(*kind.AdditionalProperties)
-		rule := meta.schemaAt(e.SchemaURL)
-		switch {
-		case rule != nil && rule.Description != "" && names:
-			out = append(out, fmt.Sprintf("%s: %s %s", at, strings.Join(extra.Properties, ", "), rule.Description))
-		case rule != nil && rule.Description != "":
-			out = append(out, at+": "+rule.Description)
-		case names:
-			for _, name := range extra.Properties {
-				out = append(out, at+": "+name+" is not a JSON Schema keyword, so nothing checks it")
-			}
-		case len(e.Causes) == 0:
-			out = append(out, at+": "+plainMessage(e.ErrorKind, pr))
-		default:
-			for _, cause := range e.Causes {
-				read(cause)
-			}
-		}
-	}
-	read(meta.rules[0].schema.Validate(doc))
-	slices.Sort(out)
-	return slices.Compact(out)
-}
-
-// Why lbf cannot write what a profile declares, if it cannot; the profiles it builds on are already in p.
+// Why lbf cannot write what a profile declares, if it cannot.
 func (p *profile) declarationProblem(r rule) error {
-	var doc map[string]any
-	_ = json.Unmarshal(r.raw, &doc)
-	if defs, _ := doc["$defs"].(map[string]any); defs["properties"] != nil {
-		return errors.New("$defs/properties is where bronze 0.7.0 looked for properties, and nothing checks it now; move each property to the profile's own properties")
-	}
-	known := map[string]bool{}
-	for _, r := range p.rules {
-		for name := range declared(r.schema) {
-			known[name] = true
-		}
-	}
-	names := named(r.schema, map[*jsonschema.Schema]bool{})
-	slices.Sort(names)
-	for _, name := range slices.Compact(names) {
-		if rootTerm(name) {
-			continue
-		}
-		switch _, taken := roCrateTerms()[name]; {
+	for _, d := range r.declared() {
+		_, taken := roCrateTerms()[d.label]
+		switch name := d.label; {
 		case slices.Contains(lbfProperties, name):
-			return fmt.Errorf("%s is a property lbf sets itself, which a profile checks under additionalProperty", name)
-		case clashes(name):
-			return fmt.Errorf("property %q would clash with an entity or keyword in the crate; choose another name", name)
+			return fmt.Errorf("%s is a property earlier versions of lbf set, so it would not be read back; choose another name", name)
 		case taken:
 			return fmt.Errorf("%s is RO-Crate's own word, which lbf does not write on a dataset and a property cannot take; give the property another name", name)
 		case !propertyName.MatchString(name):
 			return fmt.Errorf(`property %q cannot be a name in the crate; use letters, digits, "_", "-" and "."`, name)
-		case !known[name]:
-			return fmt.Errorf("it asks for %s without declaring it; list %s under the profile's own properties, with its type", name, name)
+		case len(d.entities) > 0:
+			return fmt.Errorf("property %s must be one of a list of entities, but --property gives text; give it a PropertyValue with each choice as a value", name)
+		case len(d.classes) > 0 && !d.classes[0].is(quantityType):
+			return fmt.Errorf("property %s is a %s, but a property is text, a number, true/false or a QuantitativeValue", name, d.classes[0].name)
+		}
+	}
+	for _, c := range r.masp.classes {
+		for _, d := range c.rules {
+			if slices.Equal(c.types, []string{fileType}) && !slices.Contains(fileTerms, d.label) {
+				return fmt.Errorf("%s checks a file's %s, which lbf does not record; it records %s", d.id, d.label, strings.Join(fileTerms, ", "))
+			}
 		}
 	}
 	return nil
 }
 
-// The profiles a profile.json may build on without the network: profiles/<name>/profile.json or, versioned, profiles/<name>/<version>/profile.json.
+// The profile crates a profile may build on without the network: profiles/<name>/ or, versioned, profiles/<name>/<version>/.
 func profilesBeside(target string) []string {
 	root := filepath.Dir(filepath.Dir(target))
 	if versionFolder.MatchString(filepath.Base(filepath.Dir(target))) {
 		root = filepath.Dir(root)
 	}
-	siblings, _ := filepath.Glob(filepath.Join(root, "*", "profile.json"))
-	nested, _ := filepath.Glob(filepath.Join(root, "*", "*", "profile.json"))
+	siblings, _ := filepath.Glob(filepath.Join(root, "*", crateName))
+	nested, _ := filepath.Glob(filepath.Join(root, "*", "*", crateName))
 	versioned := slices.DeleteFunc(nested, func(path string) bool {
 		return !versionFolder.MatchString(filepath.Base(filepath.Dir(path)))
 	})
@@ -335,7 +318,7 @@ func loadProfiles(dirs []string) (*profile, error) {
 		for _, r := range p.rules {
 			i := slices.IndexFunc(merged.rules, func(m rule) bool { return m.id == r.id })
 			if i >= 0 {
-				if !bytes.Equal(merged.rules[i].raw, r.raw) {
+				if !merged.rules[i].sameAs(r) {
 					return nil, fmt.Errorf("two copies of %s differ, and a profile version never changes; give the same folder each time, or a new version", r.id)
 				}
 				continue
@@ -358,17 +341,11 @@ func (p *profile) ids() []string {
 	return ids
 }
 
-// Checks the crate's root, with what it refers to embedded, against each profile, bronze first.
-func (p *profile) validate(view map[string]any) error {
-	crate, err := asInstance(view)
-	if err != nil {
-		return err
-	}
-	pr := message.NewPrinter(language.English, message.Catalog(plainWords))
-	parts, _ := view["hasPart"].([]any)
+// Checks the crate against each profile's rules, bronze first.
+func (p *profile) validate(g *graph) error {
 	for _, r := range p.rules {
-		if verr, ok := errors.AsType[*jsonschema.ValidationError](r.schema.Validate(crate)); ok {
-			return r.unmet(p.crateProblems(verr, parts, pr))
+		if problems := r.problems(g); len(problems) > 0 {
+			return r.unmet(problems)
 		}
 	}
 	return nil
@@ -377,6 +354,245 @@ func (p *profile) validate(view map[string]any) error {
 func (r rule) unmet(problems []string) error {
 	slices.Sort(problems)
 	return fmt.Errorf("dataset does not meet profile %s (%s):\n%s", cmp.Or(r.title, r.id), r.id, strings.Join(slices.Compact(problems), "\n"))
+}
+
+// How a publisher gives each term of the crate's root that is theirs to give.
+var rootFlags = map[string]string{
+	"name": "--name", "description": "--description", "additionalProperty": "--property",
+	"isBasedOn": "--derived-from", "mentions": "--instrument", "hasPart": "files",
+}
+
+// Terms of the crate's root lbf sets itself, with what a publisher can do when one fails a profile.
+var lbfSets = map[string]string{
+	"identifier": "", "datePublished": "", "license": "", "distribution": "", "conformsTo": "",
+	"creator": "lbf names whoever signed in, and could not tell who that is; sign in with 'lbf login', or mint the --sas-env file again with 'lbf mint-sas'",
+}
+
+// Every way the crate breaks the profile, each in the terms of the flag that fixes it.
+func (r rule) problems(g *graph) []string {
+	c := newChecker(g)
+	root := g.root()
+	var out []string
+	underived := false
+	for _, f := range c.failures(root, r.masp.root) {
+		if f.kind == missing && (f.rule.label == "isBasedOn" || f.rule.label == "mentions") {
+			if !underived {
+				out = append(out, "  missing --derived-from ID and --instrument, saying what it was made from and with"+f.rule.hint())
+			}
+			underived = true
+			continue
+		}
+		out = append(out, c.say(f, "")...)
+	}
+	for _, class := range r.masp.classes {
+		n := 0
+		var near []string
+		for _, e := range g.entities {
+			if !c.matches(e, class) {
+				continue
+			}
+			if c.valid(e, class) {
+				n++
+				continue
+			}
+			failures := c.failures(e, class)
+			for _, f := range failures {
+				// MASP's validator refuses a crate for this wherever it finds it.
+				if f.kind == tooMany && refID(e) != refID(root) {
+					out = append(out, c.say(f, placeOf(e))...)
+				}
+			}
+			if id := class.rule("@id"); class.is(fileType) && id != nil && len(c.broken(e, id)) == 0 {
+				for _, f := range failures {
+					if f.rule.label != conformsLabel {
+						near = append(near, c.say(f, placeOf(e))...)
+					}
+				}
+			}
+		}
+		isRoot := class == r.masp.root || class == r.masp.descriptor
+		switch {
+		case isRoot && n <= class.max, n >= class.min && n <= class.max:
+		case underived && !class.is(fileType):
+		case n < class.min && len(near) > 0:
+			out = append(out, near...)
+		default:
+			out = append(out, class.miscounted(n))
+		}
+	}
+	return out
+}
+
+func (class *classRule) miscounted(n int) string {
+	what := "  " + class.name + ": the crate has %d, but the profile asks for "
+	hint := class.description
+	switch {
+	case class.is(fileType) && n == 0:
+		return "  files: no file is what the profile asks for" + note(class.name, class.description)
+	case class.is(softwareType) && n == 0:
+		return "  --instrument: the --instrument flags do not give what the profile asks for" + note(class.name, class.description)
+	case class.is(fileType):
+		what = "  files: %d of the files are what the profile asks for, but there must be "
+		hint = note(class.name, class.description)
+	case hint != "":
+		hint = note(hint)
+	}
+	if n < class.min {
+		return fmt.Sprintf(what+"at least %d", n, class.min) + hint
+	}
+	return fmt.Sprintf(what+"at most %d", n, class.max) + hint
+}
+
+func placeOf(e map[string]any) string {
+	if name, err := url.PathUnescape(refID(e)); err == nil && slices.Contains(typesOf(e), "File") {
+		return "file " + name
+	}
+	return "/" + cmp.Or(firstText(e["name"]), refID(e))
+}
+
+// Where a rule's value is, by the flag that sets it when there is one; at is the place of the entity that has it, empty for the root.
+func (p *propertyRule) where(at string) string {
+	switch {
+	case at == "" && !rootTerm(p.label):
+		return "--property " + p.label
+	case at == "":
+		return cmp.Or(rootFlags[p.label], "/"+p.label)
+	case p.label == "@id" || strings.HasPrefix(at, "--property") && p.label == "value":
+		return at
+	case strings.HasPrefix(at, "/"):
+		return at + "/" + p.label
+	}
+	return at + ", " + p.label
+}
+
+func (p *propertyRule) hint() string {
+	if p.name == p.label {
+		return note(p.description)
+	}
+	return note(p.name, p.description)
+}
+
+func note(parts ...string) string {
+	parts = slices.DeleteFunc(parts, func(s string) bool { return s == "" })
+	if len(parts) == 0 {
+		return ""
+	}
+	return "\n      " + strings.Join(parts, "; ")
+}
+
+func (c *checker) say(f failure, at string) []string {
+	p := f.rule
+	line := func(format string, a ...any) []string {
+		msg := "  " + p.where(at) + ": " + fmt.Sprintf(format, a...)
+		if _, ok := lbfSets[p.label]; ok && at == "" {
+			msg += ", but lbf sets this itself; ask whoever looks after the profile"
+		}
+		return []string{msg + p.hint()}
+	}
+	switch f.kind {
+	case missing:
+		switch {
+		case at != "":
+			return []string{"  " + at + ": missing " + p.label + p.hint()}
+		case lbfSets[p.label] != "":
+			return []string{"  missing " + p.label + ": " + lbfSets[p.label] + p.hint()}
+		case rootFlags[p.label] != "":
+			return []string{"  missing " + rootFlags[p.label] + p.hint()}
+		case !rootTerm(p.label):
+			return []string{"  missing --property " + p.label + "=..." + p.hint()}
+		}
+		return line("missing")
+	case tooFew:
+		return line("has %d, but must have at least %d", f.count, p.min)
+	case tooMany:
+		return line("has %d, but must have at most %d", f.count, p.max)
+	case outOfBounds:
+		return line("is %s, but must be %s %s", valueText(f.value), boundWords[f.bound], valueText(p.bounds[f.bound]))
+	case manyMatch:
+		return []string{fmt.Sprintf("  %s: %d are %s, but at most %d may be", p.where(at), f.count, f.want.name, f.want.max) + note(f.want.description)}
+	case fewMatch:
+		switch {
+		case p.label == "hasPart" && f.count == 0:
+			return []string{"  files: no file is what the profile asks for" + note(f.want.name, f.want.description)}
+		case p.label == "hasPart":
+			return []string{fmt.Sprintf("  files: %d of the files are what the profile asks for, but there must be at least %d", f.count, f.want.min) + note(f.want.name, f.want.description)}
+		case p.max != 1 && refID(f.value) != "":
+			return []string{"  " + p.where(at) + ": nothing here is what the profile asks for" + note(f.want.name, f.want.description)}
+		}
+		return line("%s", f.want.refusal(f.value))
+	}
+
+	e := c.byID[refID(f.value)]
+	if e == nil {
+		return line("%s", wanted(f.value, p))
+	}
+	if at == "" && p.label == "additionalProperty" {
+		return []string{"  --property " + firstText(e["name"]) + ": not a property the profile asks for"}
+	}
+	inside := p.where(at)
+	if p.label == "hasPart" {
+		inside = placeOf(e)
+	}
+	var could []*classRule
+	for _, class := range p.classes {
+		if id := class.rule("@id"); c.matches(e, class) && (id == nil || len(c.broken(e, id)) == 0) {
+			could = append(could, class)
+		}
+	}
+	if len(could) != 1 {
+		what := map[string]string{"hasPart": "a file", "instrument": "an instrument"}[p.label]
+		return []string{"  " + inside + ": is not " + cmp.Or(what, "what") + " the profile asks for" + p.hint()}
+	}
+	var out []string
+	for _, inner := range c.failures(e, could[0]) {
+		if could[0].is(quantityType) {
+			about := *inner.rule
+			about.name, about.description = p.name, p.description
+			inner.rule = &about
+		}
+		out = append(out, c.say(inner, inside)...)
+	}
+	return out
+}
+
+func (w *valueRule) refusal(v any) string {
+	if len(w.patterns) > 0 {
+		return fmt.Sprintf("'%s' is not in the form the profile asks for", cmp.Or(refID(v), valueText(v)))
+	}
+	var choices []string
+	for _, want := range w.literals {
+		choices = append(choices, "'"+cmp.Or(refID(want), valueText(want))+"'")
+	}
+	return fmt.Sprintf("is '%s', but must be %s", cmp.Or(refID(v), valueText(v)), strings.Join(choices, " or "))
+}
+
+// MASP's kinds of literal, as a publisher would say them.
+var primitiveWords = map[string]string{
+	"Text": "text", "URL": "a URL", "Integer": "a whole number", "Number": "a number", "Boolean": "true or false",
+	"Date": "a date, such as 2026-01-31", "DateTime": "a date and time, such as 2026-01-31T09:30:00Z",
+}
+
+func wanted(v any, p *propertyRule) string {
+	got := "text"
+	switch v := v.(type) {
+	case float64:
+		got = "a number"
+	case bool:
+		got = "true or false"
+	case map[string]any:
+		return "refers to " + refID(v) + ", which the crate does not describe"
+	}
+	var want []string
+	for _, typ := range p.primitives {
+		want = append(want, primitiveWords[typ])
+	}
+	for _, w := range p.values {
+		want = append(want, w.name)
+	}
+	for _, class := range p.classes {
+		want = append(want, class.name)
+	}
+	return "is " + got + ", but must be " + strings.Join(want, " or ")
 }
 
 // Each failure that has no other beneath it, with a list that lacks what it must contain as one.
@@ -399,14 +615,6 @@ func leaves(err error) []*jsonschema.ValidationError {
 	return out
 }
 
-func asInstance(v any) (any, error) {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return nil, err
-	}
-	return jsonschema.UnmarshalJSON(bytes.NewReader(raw))
-}
-
 // jsonschema words its messages through x/text, so lbf rewords those a publisher meets.
 var plainWords = func() *catalog.Builder {
 	b := catalog.NewBuilder()
@@ -421,113 +629,6 @@ var plainWords = func() *catalog.Builder {
 	return b
 }()
 
-// How a publisher gives each term of the crate's root that is theirs to give.
-var rootFlags = map[string]string{
-	"name": "--name", "description": "--description", "additionalProperty": "--property",
-	"isBasedOn": "--derived-from", "mentions": "--instrument", "hasPart": "files",
-}
-
-// Terms of the crate's root lbf sets itself, with what a publisher can do when one fails a profile.
-var lbfSets = map[string]string{
-	"identifier": "", "datePublished": "", "license": "", "distribution": "", "conformsTo": "",
-	"creator": "lbf names whoever signed in, and could not tell who that is; sign in with 'lbf login', or mint the --sas-env file again with 'lbf mint-sas'",
-}
-
-// Each problem with the crate said in the terms of the flag that fixes it, with the profile's own title, description and examples.
-func (p *profile) crateProblems(err error, parts []any, pr *message.Printer) []string {
-	all := leaves(err)
-	// A list short of files of one kind leaves those it has unevaluated, so they are not strays.
-	asked := map[string]bool{}
-	for _, e := range all {
-		if k, ok := e.ErrorKind.(*kind.MinContains); ok {
-			for _, i := range k.Got {
-				asked[strings.Join(append(slices.Clone(e.InstanceLocation), strconv.Itoa(i)), "/")] = true
-			}
-		}
-	}
-	var out []string
-	for _, e := range all {
-		if _, stray := e.ErrorKind.(*kind.FalseSchema); stray && asked[strings.Join(e.InstanceLocation, "/")] {
-			continue
-		}
-		out = append(out, p.crateProblem(e, parts, pr)...)
-	}
-	return out
-}
-
-func (p *profile) crateProblem(e *jsonschema.ValidationError, parts []any, pr *message.Printer) []string {
-	loc := e.InstanceLocation
-	if req, ok := e.ErrorKind.(*kind.Required); ok {
-		var out []string
-		derived, derivedHint := false, ""
-		for _, name := range req.Missing {
-			hint := p.hint(e.SchemaURL + "/properties/" + name)
-			switch {
-			case len(loc) == 0 && (name == "isBasedOn" || name == "mentions"):
-				derived, derivedHint = true, cmp.Or(derivedHint, hint)
-			case len(loc) == 0 && rootFlags[name] != "":
-				out = append(out, "  missing "+rootFlags[name]+hint)
-			case len(loc) == 0 && lbfSets[name] != "":
-				out = append(out, fmt.Sprintf("  missing %s: %s%s", name, lbfSets[name], hint))
-			case len(loc) == 0 && !rootTerm(name), slices.Equal(loc, []string{"additionalProperty"}):
-				out = append(out, "  missing --property "+name+"=..."+hint)
-			default:
-				out = append(out, fmt.Sprintf("  %s: missing %s%s", where(loc, parts), name, hint))
-			}
-		}
-		if derived {
-			out = append(out, "  missing --derived-from ID and --instrument, saying what it was made from and with"+derivedHint)
-		}
-		return out
-	}
-	if extra, ok := e.ErrorKind.(*kind.AdditionalProperties); ok && slices.Equal(loc, []string{"additionalProperty"}) {
-		var out []string
-		for _, name := range extra.Properties {
-			out = append(out, "  --property "+name+": not a property the profile asks for")
-		}
-		return out
-	}
-	msg := plainMessage(e.ErrorKind, pr)
-	what := map[string]string{"hasPart": "files", "mentions": "runs"}[strings.Join(loc, "/")]
-	switch k := e.ErrorKind.(type) {
-	case *kind.MinContains:
-		msg = fmt.Sprintf("%d of the %s are what the profile asks for, but at least %d must be", len(k.Got), cmp.Or(what, "entries"), k.Want)
-	case *kind.MaxContains:
-		msg = fmt.Sprintf("%d of the %s are of a kind the profile allows at most %d of", len(k.Got), cmp.Or(what, "entries"), k.Want)
-	case *kind.FalseSchema:
-		if len(loc) == 2 && loc[0] == "hasPart" {
-			msg = "is not a file the profile asks for"
-		}
-	case *kind.Contains:
-		msg = map[string]string{
-			"hasPart":  "no file is what the profile asks for",
-			"mentions": "the --instrument flags do not give what the profile asks for",
-		}[strings.Join(loc, "/")]
-		msg = cmp.Or(msg, "nothing here is what the profile asks for")
-	}
-	if len(loc) > 0 {
-		if _, ok := lbfSets[loc[0]]; ok {
-			msg += ", but lbf sets this itself; ask whoever looks after the profile"
-		}
-	}
-	at := e.SchemaURL
-	if _, ok := propertyAt(loc); ok {
-		at = strings.TrimSuffix(at, "/properties/value")
-	}
-	return []string{fmt.Sprintf("  %s: %s%s", where(loc, parts), msg, p.hint(at))}
-}
-
-// The property a place in the crate belongs to: one a profile declares, a term of the root, or any other, an additionalProperty.
-func propertyAt(loc []string) (string, bool) {
-	switch {
-	case len(loc) >= 2 && loc[0] == "additionalProperty":
-		return loc[1], true
-	case len(loc) >= 1 && !rootTerm(loc[0]):
-		return loc[0], true
-	}
-	return "", false
-}
-
 func plainMessage(k jsonschema.ErrorKind, pr *message.Printer) string {
 	if got, want, bound := numberBound(k); bound != "" {
 		return fmt.Sprintf("is %s, but must be %s %s", got, bound, want)
@@ -540,50 +641,6 @@ func plainMessage(k jsonschema.ErrorKind, pr *message.Printer) string {
 		return "is " + typeWords[t.Got] + ", but must be " + strings.Join(want, " or ")
 	}
 	return k.LocalizedString(pr)
-}
-
-// Where in the crate a problem is, by the flag that sets it when there is one.
-func where(loc []string, parts []any) string {
-	if len(loc) >= 2 && loc[0] == "hasPart" {
-		if i, err := strconv.Atoi(loc[1]); err == nil && i < len(parts) {
-			rel := refID(parts[i])
-			if name, err := url.PathUnescape(rel); err == nil {
-				rel = name
-			}
-			if rest := strings.Join(loc[2:], "/"); rest != "" && rest != "@id" {
-				rel += ", " + rest
-			}
-			return "file " + rel
-		}
-	}
-	if name, ok := propertyAt(loc); ok {
-		return "--property " + name
-	}
-	if len(loc) > 0 && rootFlags[loc[0]] != "" {
-		return strings.Join(append([]string{rootFlags[loc[0]]}, loc[1:]...), "/")
-	}
-	return "/" + strings.Join(loc, "/")
-}
-
-func (p *profile) hint(schemaURL string) string { return p.hintFor(p.schemaAt(schemaURL)) }
-
-func (p *profile) hintFor(s *jsonschema.Schema) string {
-	if s := annotations(s); s != "" {
-		return "\n      " + s
-	}
-	return ""
-}
-
-// The compiled schema at a location in one of the profile's rules, if there is one.
-func (p *profile) schemaAt(loc string) *jsonschema.Schema {
-	base, _, _ := strings.Cut(loc, "#")
-	for _, r := range p.rules {
-		if r.id == base {
-			s, _ := r.compiler.Compile(loc)
-			return s
-		}
-	}
-	return nil
 }
 
 // The title, description and first example a profile gives a schema; a quantity's examples are its value's.
@@ -618,37 +675,16 @@ func exampleText(v any) string {
 	return string(raw)
 }
 
-// A profile's $id, recorded as the crate's conformsTo, and the profile it builds on, if any.
-func schemaHead(raw []byte) (id, parent string, err error) {
-	var head struct {
-		ID  string `json:"$id"`
-		Ref string `json:"$ref"`
-	}
-	if err := json.Unmarshal(raw, &head); err != nil {
-		return "", "", err
-	}
-	if head.ID == "" {
-		return "", "", errors.New("no $id; it is recorded as the crate's conformsTo")
-	}
-	if u, err := url.Parse(head.ID); err != nil || u.Scheme == "" || u.Host == "" || u.Fragment != "" {
-		return "", "", fmt.Errorf("$id %q is not an absolute URL such as https://example.org/profiles/plate-read/0.1.0; it is recorded as the crate's conformsTo", head.ID)
-	}
-	if _, _, err := nameAndVersion(head.ID); err != nil {
-		return "", "", err
-	}
-	return head.ID, head.Ref, nil
-}
-
-// The name and version a profile goes by: the last two segments of its $id.
+// The name and version a profile goes by: the last two segments of its ID's path, before the profile crate's own name.
 func nameAndVersion(id string) (name, version string, err error) {
 	u, err := url.Parse(id)
 	if err == nil && u.RawQuery == "" {
-		segs := strings.Split(strings.Trim(u.Path, "/"), "/")
+		segs := strings.Split(strings.Trim(strings.TrimSuffix(u.Path, crateName), "/"), "/")
 		if len(segs) >= 2 && profileSlug.MatchString(segs[len(segs)-2]) && versionFolder.MatchString(segs[len(segs)-1]) {
 			return segs[len(segs)-2], segs[len(segs)-1], nil
 		}
 	}
-	return "", "", fmt.Errorf("$id %s does not end in /<name>/<version>, such as https://example.org/profiles/plate-read/0.1.0; a dataset keeps the schema it was checked against under that name and version", id)
+	return "", "", fmt.Errorf("its root's @id %s does not name a /<name>/<version>, such as https://example.org/profiles/plate-read/0.1.0/%s#profile; a dataset keeps the profile it was checked against under that name and version", id, crateName)
 }
 
 // JSON Schema's types, as a publisher would say them.
@@ -657,7 +693,7 @@ var typeWords = map[string]string{
 	"object": "an object", "array": "a list", "null": "empty",
 }
 
-// What a profile says a property it declares is: its value's JSON Schema type, the unit a quantity is in, and what the crate calls it.
+// What a profile says a property it declares is: its value's type, the unit a quantity is in, and what the crate calls it.
 type propertyKind struct {
 	typ, unitCode, unitText string
 	quantity                bool
@@ -671,8 +707,8 @@ func (p *profile) propertyKinds() map[string]propertyKind {
 		return kinds
 	}
 	for _, r := range p.rules {
-		for name, schema := range declared(r.schema) {
-			kinds[name] = kindOf(schema).over(kinds[name])
+		for _, d := range r.declared() {
+			kinds[d.label] = d.kind().over(kinds[d.label])
 		}
 	}
 	return kinds
@@ -683,37 +719,50 @@ func (k propertyKind) over(base propertyKind) propertyKind {
 		k.quantity || base.quantity, cmp.Or(k.title, base.title), cmp.Or(k.description, base.description)}
 }
 
-// A schema with a value of its own describes a quantity, schema.org's QuantitativeValue, whose unit is what the schema fixes unitCode and unitText to.
-func kindOf(schema *jsonschema.Schema) propertyKind {
-	var k propertyKind
-	for _, s := range through(schema) {
-		k.title, k.description = cmp.Or(k.title, s.Title), cmp.Or(k.description, s.Description)
-		value := s.Properties["value"]
-		if value == nil {
-			k.typ = cmp.Or(k.typ, onlyType(s))
-			continue
-		}
+// A property whose range is a QuantitativeValue class is a quantity, whose unit is what the class fixes unitCode and unitText to.
+func (p *propertyRule) kind() propertyKind {
+	k := propertyKind{description: p.description, typ: p.literalType()}
+	if p.name != p.label {
+		k.title = p.name
+	}
+	if len(p.classes) > 0 && p.classes[0].is(quantityType) {
+		class := p.classes[0]
 		k.quantity = true
-		for _, v := range through(value) {
-			k.typ = cmp.Or(k.typ, onlyType(v))
+		if value := class.rule("value"); value != nil {
+			k.typ = value.literalType()
 		}
-		k.unitCode, k.unitText = cmp.Or(k.unitCode, constText(s.Properties["unitCode"])), cmp.Or(k.unitText, constText(s.Properties["unitText"]))
+		k.unitCode, k.unitText = class.rule("unitCode").only(), class.rule("unitText").only()
 	}
 	return k
 }
 
-func onlyType(s *jsonschema.Schema) string {
-	if s.Types == nil || len(s.Types.ToStrings()) != 1 {
+// JSON Schema's word for the one type a property's values have, or none if it does not say.
+func (p *propertyRule) literalType() string {
+	if len(p.primitives) == 1 {
+		return cmp.Or(map[string]string{"Integer": "integer", "Number": "number", "Boolean": "boolean"}[p.primitives[0]], "string")
+	}
+	if len(p.primitives) > 1 || len(p.values) == 0 {
 		return ""
 	}
-	return s.Types.ToStrings()[0]
+	for _, v := range p.values {
+		for _, want := range v.literals {
+			switch want.(type) {
+			case float64:
+				return "number"
+			case bool:
+				return "boolean"
+			}
+		}
+	}
+	return "string"
 }
 
-func constText(s *jsonschema.Schema) string {
-	if s == nil || s.Const == nil {
+// The one text a rule allows, if it allows one.
+func (p *propertyRule) only() string {
+	if p == nil || len(p.values) != 1 || len(p.values[0].literals) != 1 {
 		return ""
 	}
-	text, _ := (*s.Const).(string)
+	text, _ := p.values[0].literals[0].(string)
 	return text
 }
 
@@ -781,76 +830,31 @@ func checkProfile(dir string) (*profile, []string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	target := prof.rules[len(prof.rules)-1]
-	inherited := (&profile{rules: prof.rules[:len(prof.rules)-1]}).propertyKinds()
-	fields := declared(target.schema)
+	last := len(prof.rules) - 1
+	inherited := (&profile{rules: prof.rules[:last]}).propertyKinds()
 	var problems []string
-	for _, name := range slices.Sorted(maps.Keys(fields)) {
-		if _, described := inherited[name]; described {
+	for _, d := range prof.rules[last].declared() {
+		if _, described := inherited[d.label]; described {
 			continue
 		}
-		field := fields[name]
-		k := kindOf(field)
-		schemas := through(field)
-		var unitCode, unitText bool
-		if k.quantity {
-			for _, s := range schemas {
-				unitCode, unitText = unitCode || s.Properties["unitCode"] != nil, unitText || s.Properties["unitText"] != nil
-			}
-			for _, s := range schemas {
-				if value := s.Properties["value"]; value != nil {
-					schemas = through(value)
-					break
-				}
-			}
+		say := func(format string, a ...any) {
+			problems = append(problems, "property "+d.label+fmt.Sprintf(format, a...))
 		}
-		say := func(format string, a ...any) { problems = append(problems, "property "+name+fmt.Sprintf(format, a...)) }
-		choices := slices.ContainsFunc(schemas, func(s *jsonschema.Schema) bool { return s.Enum != nil || s.Const != nil })
-		switch {
-		case k.typ == "" && !choices:
-			say(` has no type; give "string", "integer", "number" or "boolean", or a list of choices`)
-		case k.typ != "" && !slices.Contains([]string{"string", "integer", "number", "boolean"}, k.typ):
-			say(" has type %s, but a property's value is text, a number or true/false", k.typ)
+		k := d.kind()
+		if k.typ == "" {
+			say(" has no one type; give its rangeIncludes one of Text, Integer, Number, Boolean, URL, Date or DateTime, or a PropertyValue with the choices")
 		}
 		if k.title == "" {
-			say(" has no title, which a form shows as its label")
+			say(" has no name other than its rdfs:label, and lbf's messages show the name")
 		}
 		if k.description == "" {
 			say(" has no description, which a form shows as help")
 		}
-		var examples []any
-		for _, s := range schemas {
-			if examples == nil {
-				examples = s.Examples
-			}
-			if s.Default != nil && slices.Contains(target.schema.Required, name) {
-				say(" is required, so a default would answer for whoever publishes; leave it out")
-			}
-		}
-		if len(examples) == 0 {
-			say(" has no examples, which a form shows as a placeholder")
-		}
-		if unitCode && !isAbsoluteURL(k.unitCode) {
+		if k.unitCode != "" && !isAbsoluteURL(k.unitCode) {
 			say(" has unitCode %s, but it must be a unit's URL, such as http://qudt.org/vocab/unit/NanoM", k.unitCode)
 		}
-		if unitCode != unitText {
+		if (k.unitCode == "") != (k.unitText == "") {
 			say(" gives only one of unitCode and unitText; give both, the unit's URL and how people write it")
-		}
-		for _, ex := range examples {
-			written := ex
-			if k.quantity {
-				q := map[string]any{"@id": "#" + fileID(name), "@type": "QuantitativeValue", "value": ex}
-				if unitCode {
-					q["unitCode"] = k.unitCode
-				}
-				if unitText {
-					q["unitText"] = k.unitText
-				}
-				written = q
-			}
-			if field.Validate(written) != nil {
-				say(": example %s does not meet the property's own rules", exampleText(ex))
-			}
 		}
 	}
 	return prof, problems, nil

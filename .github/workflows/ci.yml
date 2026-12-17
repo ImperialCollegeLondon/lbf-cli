@@ -29,6 +29,7 @@ jobs:
       - run: go test ./...
         env:
           LBF_AZURITE: "1"
+          LBF_MASP: "1"
 
   test-native:
     strategy:

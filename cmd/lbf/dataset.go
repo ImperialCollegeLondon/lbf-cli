@@ -34,7 +34,7 @@ type localFile struct {
 	Size    int64
 	ModTime time.Time
 	SHA256  string // set once uploaded
-	Content []byte // a file lbf writes itself, such as a profile's schema, rather than one read from Path
+	Content []byte // a file lbf writes itself, such as a profile, rather than one read from Path
 }
 
 func (f *localFile) open() (io.ReadCloser, error) {

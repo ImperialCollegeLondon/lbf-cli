@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Rows of readings.csv",
+  "type": "array",
+  "minItems": 1,
+  "items": {
+    "required": ["well", "absorbance"],
+    "properties": {
+      "well": {"type": "string", "title": "Well", "description": "Its row letter and column number", "examples": ["A1"], "pattern": "^[A-P][0-9]{1,2}$"},
+      "absorbance": {"type": "number", "title": "Absorbance", "description": "As the reader gives it, before any correction", "examples": [0.285], "minimum": 0}
+    }
+  }
+}

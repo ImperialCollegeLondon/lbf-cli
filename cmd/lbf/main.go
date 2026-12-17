@@ -40,9 +40,9 @@ Run 'lbf <command> --help' for its options.
 const provenanceHelp = `--derived-from and --instrument are given together or not at all. --provenance is a JSON file:
 {"name", "description", "derived_from": "<id>", "instruments": [{"name", "version", "url"}], "properties": {"name": "value"}};
 --property, --name and --description add to it, and anything given twice is refused.
---profile is a folder holding a JSON Schema profile.json, and repeats for a dataset that meets several;
-publish checks the crate against each, and lbf's bronze profile, before uploading anything, and the
-dataset keeps each schema it met under ro-crate-profiles/.
+--profile is a folder holding a MASP profile crate, ro-crate-metadata.json, and repeats for a dataset that meets
+several; publish checks the crate against each, and lbf's bronze profile, before uploading anything, and the
+dataset keeps each profile it met under ro-crate-profiles/.
 `
 
 const sasLifetime = 144 * time.Hour
@@ -198,7 +198,7 @@ func run(ctx context.Context, args []string) error {
 		if len(problems) > 0 {
 			return fmt.Errorf("%s is not ready to publish:\n  %s", prof.ID, strings.Join(problems, "\n  "))
 		}
-		fmt.Printf("%s is ready: every keyword is JSON Schema's, and every property has a type or choices, a title, a description and examples that meet its rules\n", prof.ID)
+		fmt.Printf("%s is ready: every rule is one lbf checks, and every property has a type or choices, a name and a description\n", prof.ID)
 		return nil
 
 	case "upgrade":
@@ -355,7 +355,7 @@ func newCommand(cmd string, o *options) (*command, error) {
 		str(&o.prov.name, "name", "TEXT", "", "what people call the dataset (default the folder's name)")
 		str(&o.prov.description, "description", "TEXT", "", "what the dataset holds (default one lbf writes)")
 		str(&o.prov.file, "provenance", "FILE", "", "the dataset's name, description, parent, instruments and properties as one JSON file")
-		fs.Func("profile", "a folder holding profile.json that the dataset must meet; repeat for several", func(v string) error {
+		fs.Func("profile", "a folder holding a MASP profile crate that the dataset must meet; repeat for several", func(v string) error {
 			if strings.TrimSpace(v) == "" {
 				return errEmpty
 			}
@@ -385,8 +385,8 @@ func newCommand(cmd string, o *options) (*command, error) {
 		account()
 	case "profiles":
 		c.synopsis = "profiles check <dir>"
-		c.sub, c.arg, c.argDesc = "check", "<dir>", "folder holding the profile.json to check"
-		c.notes = "Finds keywords JSON Schema would ignore, and properties a publisher or form could not give well: no type,\ntitle, description or examples, examples that break their own rules, or a unit without its URL.\n"
+		c.sub, c.arg, c.argDesc = "check", "<dir>", "folder holding the profile crate to check"
+		c.notes = "Finds rules nothing would check, and properties a publisher or form could not give well: no type, name or\ndescription, or a unit without its URL.\n"
 	case "new-id":
 		c.synopsis = "new-id"
 		c.notes = "Prints a new dataset ID without signing in. Pass it to 'lbf publish --id' once the data is ready.\n"

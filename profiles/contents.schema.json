@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ImperialCollegeLondon/lbf-cli/blob/main/profiles/contents.schema.json",
+  "title": "lbf file schema",
+  "$comment": "What lbf asks of a JSON Schema a profile says its files conform to, beyond being JSON Schema 2020-12, so that nothing in one is passed over in silence. Where a rule has a description, lbf says it when a schema breaks the rule.",
+  "$ref": "any-schema",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "const": "https://json-schema.org/draft/2020-12/schema",
+      "description": "must be https://json-schema.org/draft/2020-12/schema; earlier drafts ignore what is beside a $ref, so part of the schema would check nothing"
+    }
+  },
+  "$defs": {
+    "table": {
+      "allOf": [
+        {"$ref": "#"},
+        {
+          "required": ["items"],
+          "properties": {"type": {"const": "array"}, "items": true, "minItems": true, "title": true, "description": true, "$schema": true, "$id": true, "$comment": true, "$defs": true},
+          "additionalProperties": false,
+          "description": "must be an array whose items describe one row, with no other check than minItems, since lbf reads a table a row at a time"
+        }
+      ]
+    },
+    "any-schema": {
+      "$id": "any-schema",
+      "$dynamicAnchor": "meta",
+      "$ref": "https://json-schema.org/draft/2020-12/schema",
+      "patternProperties": {
+        "^x-": true,
+        "^[$](schema|id|ref|anchor|dynamicRef|dynamicAnchor|vocabulary|comment|defs)$": true,
+        "^(allOf|anyOf|oneOf|not|if|then|else|dependentSchemas|prefixItems|items|contains|properties|patternProperties|additionalProperties|propertyNames|unevaluatedItems|unevaluatedProperties)$": true,
+        "^(type|enum|const|multipleOf|maximum|exclusiveMaximum|minimum|exclusiveMinimum|maxLength|minLength|pattern|maxItems|minItems|uniqueItems|maxContains|minContains|maxProperties|minProperties|required|dependentRequired)$": true,
+        "^(title|description|default|deprecated|readOnly|writeOnly|examples|format)$": true
+      },
+      "additionalProperties": false
+    }
+  }
+}

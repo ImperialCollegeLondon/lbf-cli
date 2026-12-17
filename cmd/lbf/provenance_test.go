@@ -34,21 +34,21 @@ func TestInstrumentsSharingAURLMustBeTheSame(t *testing.T) {
 }
 
 func TestProfileIDMustBeAnAbsoluteURL(t *testing.T) {
-	for _, id := range []string{"./", "run1/a.txt", crateName, "#uploader", "profiles/x", "https://example.org/p#part", "urn:example:p", "file:///p"} {
+	for _, id := range []string{"./", "run1/a.txt", "#uploader", "profiles/x", "urn:example:p", "file:///p"} {
 		dir := filepath.Join(t.TempDir(), "p")
-		writeFile(t, filepath.Join(dir, "profile.json"), `{"$id": "`+id+`"}`)
+		writeFile(t, filepath.Join(dir, crateName), maspCrate(id, "P", nil))
 		_, err := loadProfile(dir)
-		if err == nil || !strings.Contains(err.Error(), "absolute URL") || !strings.Contains(err.Error(), filepath.Join(dir, "profile.json")) {
+		if err == nil || !strings.Contains(err.Error(), "absolute URL") || !strings.Contains(err.Error(), filepath.Join(dir, crateName)) {
 			t.Errorf("%q: %v", id, err)
 		}
 	}
 	dir := filepath.Join(t.TempDir(), "p")
-	writeFile(t, filepath.Join(dir, "profile.json"), `{"$id": "https://example.org/profiles/p/0.1.0"}`)
+	writeFile(t, filepath.Join(dir, crateName), maspCrate("https://example.org/profiles/p/0.1.0/"+crateName+"#profile", "P", nil))
 	if _, err := loadProfile(dir); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"https://example.org/p", "https://example.org/profiles/Plate/0.1.0", "https://example.org/profiles/p/latest", "https://example.org/profiles/p/0.1.0?x=1"} {
-		writeFile(t, filepath.Join(dir, "profile.json"), `{"$id": "`+id+`"}`)
+		writeFile(t, filepath.Join(dir, crateName), maspCrate(id, "P", nil))
 		if _, err := loadProfile(dir); err == nil || !strings.Contains(err.Error(), "/<name>/<version>") {
 			t.Errorf("%q: %v", id, err)
 		}
@@ -57,12 +57,12 @@ func TestProfileIDMustBeAnAbsoluteURL(t *testing.T) {
 
 func TestProfileSiblingsComeOnlyFromTheProfilesFolder(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "proj", "cfg", "profile.json"), `{"$id": "./"}`)
-	writeFile(t, filepath.Join(root, "proj", "1.0", "profile.json"), `{"$id": "./"}`)
-	writeFile(t, filepath.Join(root, "profiles", "notes", "profile.json"), `{"$id": "notes"}`)
-	writeFile(t, filepath.Join(root, "profiles", "zz", "cfg", "profile.json"), `{"$id": "https://example.org/profiles/minimal-silver", "type": "nonsense"}`)
-	writeFile(t, filepath.Join(root, "profiles", "minimal-silver", "0.1.0", "profile.json"), minimalSilverProfile)
-	writeFile(t, filepath.Join(root, "profiles", "cell-painting", "profile.json"), cellPaintingProfile)
+	writeFile(t, filepath.Join(root, "proj", "cfg", crateName), maspCrate("./", "P", nil))
+	writeFile(t, filepath.Join(root, "proj", "1.0", crateName), maspCrate("./", "P", nil))
+	writeFile(t, filepath.Join(root, "profiles", "notes", crateName), maspCrate("notes", "P", nil))
+	writeFile(t, filepath.Join(root, "profiles", "zz", "cfg", crateName), maspCrate("https://example.org/profiles/minimal-silver", "P", nil))
+	writeFile(t, filepath.Join(root, "profiles", "minimal-silver", "0.1.0", crateName), minimalSilverProfile)
+	writeFile(t, filepath.Join(root, "profiles", "cell-painting", crateName), cellPaintingProfile)
 	prof, err := loadProfile(filepath.Join(root, "profiles", "cell-painting"))
 	if err != nil {
 		t.Fatal(err)
@@ -71,9 +71,9 @@ func TestProfileSiblingsComeOnlyFromTheProfilesFolder(t *testing.T) {
 		t.Fatalf("chain %v", got)
 	}
 
-	writeFile(t, filepath.Join(root, "profiles", "broken", "0.1.0", "profile.json"), `{"$id": "https://example.org/profiles/broken", "type": 5}`)
+	writeFile(t, filepath.Join(root, "profiles", "broken", "0.1.0", crateName), maspCrate("https://example.org/profiles/broken", "P", nil))
 	_, err = loadProfile(filepath.Join(root, "profiles", "broken", "0.1.0"))
-	if err == nil || !strings.Contains(err.Error(), filepath.Join(root, "profiles", "broken", "0.1.0", "profile.json")) {
+	if err == nil || !strings.Contains(err.Error(), filepath.Join(root, "profiles", "broken", "0.1.0", crateName)) {
 		t.Fatalf("error does not name the file: %v", err)
 	}
 }

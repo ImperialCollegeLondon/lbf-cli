@@ -7,7 +7,7 @@ logins need the OS credential store, so the static Linux build uses `az` or
 stops with nothing uploaded if not.
 
 Every publish is validated before anything is uploaded. Every dataset must meet
-the bronze profile (`profiles/bronze/0.9.0/profile.json`, compiled into the binary),
+the bronze profile (`profiles/bronze/0.10.0/ro-crate-metadata.json`, compiled into the binary),
 plus each one given with `--profile`. Derived datasets record what they came from:
 
 ```
@@ -45,120 +45,151 @@ a property a profile declares is a term of the dataset, any other a
 dataset also has a `CreateAction` run, which the root `mentions`, conforming to
 Process Run Crate 0.6.
 
-A profile is a folder holding a JSON Schema 2020-12 `profile.json`, whose `$id`
-ends in `/<name>/<version>`, e.g. `https://example.org/profiles/plate-read/0.1.0`.
-It builds on bronze, or on another profile, with `$ref`; sibling profiles
-(`profiles/<name>/profile.json` or, versioned, `profiles/<name>/<version>/profile.json`)
-and bronze resolve locally. `--profile` repeats for a dataset that meets several.
+## Profiles
 
-A profile checks one thing, the crate itself, in RO-Crate's terms: its root,
-with everything the root refers to written inside it. So `hasPart` lists the
-published files (each with `@id`, `contentSize`, `encodingFormat`), `isBasedOn`
-is the parent, `mentions` the run with its `instrument`s, and `license`,
-`creator` and `conformsTo` are entities. `hasPart`, `conformsTo`, `isBasedOn`,
-`mentions`, `instrument`, `object` and `hasResource` are lists however many
-values they hold, and `additionalProperty` is keyed by each property's name.
+A profile is a folder holding a [MASP](https://github.com/Language-Research-Technology/ro-crate-masp)
+profile crate, `ro-crate-metadata.json`: an RO-Crate whose entities are the rules
+other crates must meet. Copy one of the [examples](../examples) to start. Its root is
+a `Dataset` and `Profile` whose `@id` names the profile and its version, e.g.
+`https://raw.githubusercontent.com/<org>/<repo>/main/profiles/plate-read/0.1.0/ro-crate-metadata.json#profile`.
+It builds on bronze, or on another profile, with `isProfileOf`; sibling profiles
+(`profiles/<name>/` or, versioned, `profiles/<name>/<version>/`) and bronze resolve
+locally. `--profile` repeats for a dataset that meets several.
 
-A profile declares a property by listing it in its own `properties`, beside the
-crate's terms; its `required` and any condition can then use it. lbf then writes that property on the dataset under its name, as a term the crate defines
-([docs/properties.md](properties.md)), where the profile checks it like any
-other field:
+The root's `hasResource` is a `ResourceDescriptor` with the schema role, whose
+`hasPart` lists the rules. There are four kinds:
 
-- Its `type` (`string`, `integer`, `number` or `boolean`) is how lbf stores
-  it, so `--property lidded=true` is `true` in the crate.
-- A property whose schema has a `value` of its own is a quantity, a
-  `QuantitativeValue`: `value`'s schema types and checks the number, and the
-  unit is what the schema fixes `unitCode` (the unit's URL, e.g. QUDT's
-  `http://qudt.org/vocab/unit/NanoM`) and `unitText` (`nm`) to.
-- Its name is letters, digits, `_`, `-` and `.`, and not a word RO-Crate's
-  context defines, such as `version` or `duration`.
+| Rule | What it says |
+| --- | --- |
+| `rdfs:Class` | a kind of entity, by the types in `prov:specializationOf`, and how many the crate holds (`sh:minCount`, `sh:maxCount`) |
+| `rdf:Property` | a term (`rdfs:label`) of the classes in `domainIncludes`: how many values it has, and what each is (`rangeIncludes`) |
+| `PropertyValue` | a value to equal, several to choose from, or a pattern as `"/^P-[0-9]{4}$/"`; `sh:minCount` 1 makes it required |
+| `ItemList` | entities to choose from, by `@id` |
 
-A property no profile declares is a `PropertyValue` under `additionalProperty`,
-keyed by name, as lbf's own (`subscription_name`, `subscription_id`,
-`source_path`) are.
-
-```json
-{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://example.org/profiles/plate-read/0.1.0",
-  "$ref": "https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.9.0",
-  "title": "Plate read",
-  "required": ["plate_id"],
-  "properties": {
-    "hasPart": {"description": "The reader's export, saved as readings.csv",
-                "contains": {"properties": {"@id": {"pattern": "(^|/)readings\\.csv$"}}}},
-    "plate_id": {"type": "string", "title": "Plate barcode", "description": "On the side of the plate",
-                 "examples": ["P-0001"], "pattern": "^P-[0-9]{4}$"},
-    "wavelength_nm": {"title": "Wavelength", "description": "In nanometres",
-                      "properties": {
-                        "value": {"type": "integer", "examples": [450], "minimum": 200, "maximum": 1000},
-                        "unitCode": {"const": "http://qudt.org/vocab/unit/NanoM"},
-                        "unitText": {"const": "nm"}}}
-  }
-}
-```
-
-### Which files, and what they hold
-
-`hasPart` is a list, so a rule for a kind of file is a `contains`, matched on
-the file's `@id`: its path from the published folder's name down, with a space
-written `%20`. One is needed unless `minContains` says otherwise (`0` for a file
-that need not be there), and `"unevaluatedItems": false` refuses every file no
-rule asks for:
-
-```json
-"hasPart": {
-  "allOf": [
-    {"description": "The reader's export",
-     "contains": {"required": ["@id"], "properties": {
-       "@id": {"pattern": "^[^/]+/readings\\.csv$"},
-       "text": {"contentMediaType": "text/csv", "contentSchema": {
-         "type": "array", "items": {
-           "required": ["well", "absorbance"],
-           "properties": {"well": {"type": "string"}, "absorbance": {"type": "number", "minimum": 0}}}}}}}},
-    {"description": "Photos, if any were taken", "minContains": 0,
-     "contains": {"required": ["@id"], "properties": {"@id": {"pattern": "^[^/]+/photos/[^/]+\\.jpg$"}}}}
-  ],
-  "unevaluatedItems": false
-}
-```
-
-A file's `text` is what it holds, and its `contentSchema` is checked for every
-file the rule matches, once the crate itself meets the profile. lbf reads
-`text/csv` and `text/tab-separated-values` a row at a time, each row an object
-keyed by the header, and `application/json` whole. A cell becomes the `type` its
-column asks for, and an empty cell is left out, so `required` means a column that
-is there and filled in. The crate never holds a file's `text`.
-
-A profile's `title`, `description` and `examples` are what lbf says when a
-dataset falls short, in terms of the flag that fixes it:
+`rangeIncludes` names classes, `PropertyValue`s, lists, or `Text`, `Integer`, `Number`,
+`Boolean`, `URL`, `Date` or `DateTime`. Every profile has the same first rules, which
+say that the entity `ro-crate-metadata.json` is `about` is the root's class; without
+them MASP tools cannot find the dataset. A class or property's `name` and
+`description` are what lbf says when a dataset falls short, in terms of the flag
+that fixes it:
 
 ```
 dataset does not meet profile Plate read (https://example.org/profiles/plate-read/0.1.0):
   --property wavelength_nm: is 9000, but must be at most 1000
-      Wavelength; In nanometres; e.g. 450
+      Wavelength; In nanometres, e.g. 450
   missing --property plate_id=...
-      Plate barcode; On the side of the plate; e.g. P-0001
+      Plate barcode; On the side of the plate, e.g. P-0001
 ```
 
-lbf refuses a profile with a part nothing would check: a keyword that is not JSON
-Schema's (`x-` ones are allowed), an earlier draft, a file term lbf does not
-record, a property used but not declared, or bronze 0.7.0's `$defs/properties`.
-Most of that is itself a schema, [`profiles/profile.schema.json`](../profiles/profile.schema.json).
+### Properties
+
+A rule on the root's class for a term lbf does not write there itself declares a
+property. lbf writes it on the dataset under that name, as a term the crate defines
+([properties.md](properties.md)):
+
+```json
+{"@id": "#Root-plate_id", "@type": "rdf:Property", "rdfs:label": "plate_id", "name": "Plate barcode",
+ "description": "On the side of the plate, e.g. P-0001", "domainIncludes": {"@id": "#Root"},
+ "rangeIncludes": {"@id": "#plate-id-form"}, "sh:minCount": 1, "sh:maxCount": 1},
+{"@id": "#plate-id-form", "@type": "PropertyValue", "name": "A plate barcode", "value": "/^P-[0-9]{4}$/", "sh:minCount": 1}
+```
+
+- Its range is how lbf stores it, so with `Boolean`, `--property lidded=true` is `true` in the crate.
+- A range that is a class of `QuantitativeValue` makes it a quantity: the class's
+  `value` rule types and checks the number, and its `unitCode` (the unit's URL, e.g. QUDT's
+  `http://qudt.org/vocab/unit/NanoM`) and `unitText` (`nm`) rules fix the unit.
+- `sh:minInclusive`, `sh:maxInclusive`, `sh:minExclusive` and `sh:maxExclusive` limit a
+  number. They are SHACL's, not MASP's, so lbf checks them and other MASP tools do not.
+- Its name is letters, digits, `_`, `-` and `.`, and not a word RO-Crate's
+  context defines, such as `version` or `duration`.
+
+A property no profile declares is a `PropertyValue` under `additionalProperty`.
+
+### Which files, and what they hold
+
+A kind of file is a class of `http://schema.org/MediaObject` with a rule for its
+`@id`: its path from the published folder's name down, with a space written `%20`.
+`sh:minCount` 1 on the class asks for one. Listing classes as `hasPart`'s range
+refuses any file that is none of them; that list needs a class for
+`/^ro-crate-profiles\//`, since the dataset keeps its profiles there, and lbf refuses
+a profile that forgets it.
+
+What a file holds is a JSON Schema 2020-12 in the profile's folder, which the class
+says its files `conformsTo`:
+
+```json
+{"@id": "#Readings", "@type": "rdfs:Class", "name": "The reader's export", "prov:specializationOf": {"@id": "http://schema.org/MediaObject"}, "sh:minCount": 1},
+{"@id": "#Readings-conformsTo", "@type": "rdf:Property", "rdfs:label": "conformsTo", "domainIncludes": {"@id": "#Readings"},
+ "rangeIncludes": {"@id": "#readings-schema"}, "sh:minCount": 1},
+{"@id": "#readings-schema", "@type": "PropertyValue", "name": "The rows of readings.csv", "sh:minCount": 1,
+ "value": {"@id": "https://raw.githubusercontent.com/<org>/<repo>/main/profiles/plate-read/0.1.0/readings.schema.json"}}
+```
+
+lbf reads each such file before it publishes and records the `conformsTo` in the
+crate, so MASP tools check the claim and lbf checks the file. The class needs an
+`encodingFormat` rule of `text/csv` or `text/tab-separated-values`, read a row at a
+time with each row an object keyed by the header, or `application/json`, read whole.
+A table's schema is an `array` whose `items` describe a row, with at most `minItems`
+beside it. A cell becomes the `type` its column asks for, and an empty cell is left
+out, so `required` means a column that is there and filled in.
+
+### Checking a profile
+
+lbf refuses a profile with a part nothing would check: a term no MASP rule has, a
+rule nothing leads to, a `PropertyValue` nothing requires, a file term lbf does not
+record, or a keyword in a file's schema that is not JSON Schema's
+([`profiles/contents.schema.json`](../profiles/contents.schema.json)).
 `lbf profiles check <dir>` also finds what no publisher could give well: properties
-without a type, title, description or examples, examples that break their own
-rules, and a unit without its URL. Run it before anyone publishes against a profile.
+without a type, name or description, and a unit without its URL. Run it before anyone
+publishes against a profile. MASP's own validator gives the same answer about a
+crate, number ranges and file contents aside:
 
-A profile built on bronze 0.8.0 still works, since 0.9.0 lays the crate out the
-same way; its datasets record both.
+```
+npx -y -p @crate-works/ro-crate-masp-validator masp-validate <dataset>/ro-crate-metadata.json <profile>/ro-crate-metadata.json
+```
 
-Each dataset keeps the exact schemas it met, bronze's included, as files beside
-the published folder: `ro-crate-profiles/<name>/<version>/profile.json`. The
-crate lists each in `conformsTo` with its `version`, the profile it builds on
-(`isProfileOf`) and a `ResourceDescriptor` whose `hasArtifact` is that file, with
-its `sha256`. Publishing again under the same ID with a schema that has changed
-is refused, since the dataset was checked against another. A published folder
-cannot itself be named `ro-crate-profiles`.
+Each dataset keeps the exact profiles it met, bronze's included, beside the published
+folder: `ro-crate-profiles/<name>/<version>/`, with any file schemas. The crate lists
+each in `conformsTo` with its `version`, the profiles it builds on (`isProfileOf`) and
+a `ResourceDescriptor` for each kept file, with its `sha256`. Publishing again under the
+same ID with a profile that has changed is refused, since the dataset was checked
+against another. A published folder cannot itself be named `ro-crate-profiles`.
+
+### In an RO-Crate editor
+
+- [NovaCrate](https://novacrate.datamanager.kit.edu/) loads a profile from the URL in a
+  dataset's `conformsTo`. It fetches it from the browser, so the URL must answer a plain GET with the
+  crate's JSON and allow other origins: a `raw.githubusercontent.com` URL of the file does, a
+  `github.com/.../tree/` one does not. It compares a pattern as if it were the value, so
+  it warns about a property or file whose rule is one.
+- [Crate-O](https://crate-works.github.io/crate-o/) offers only the profiles in its own
+  `crate-o-masp-config.json`. MASP's own is one, so it can edit a profile; to offer
+  yours it needs an entry there, or a copy of Crate-O of your own. It cannot read RO-Crate 1.3's context, so a profile
+  crate uses 1.2's.
+
+An editor changes a crate on your computer. A published dataset never changes, and
+lbf writes every dataset's crate itself.
+
+### Moving a profile from JSON Schema
+
+Before bronze 0.10.0 a profile was a JSON Schema, `profile.json`, which lbf no longer
+checks. Datasets published with one still fetch, and keep it. To move one, give it a new version:
+
+| JSON Schema | MASP |
+| --- | --- |
+| `$id`, `$ref` | the root's `@id`, `isProfileOf` |
+| `properties`, with `title` and `description` | an `rdf:Property` on the root's class, with `name` and `description` |
+| `required` | `sh:minCount` 1 |
+| `type` | `rangeIncludes` |
+| `pattern`, `const`, `enum` | a `PropertyValue` |
+| `minimum`, `maximum` | `sh:minInclusive`, `sh:maxInclusive` |
+| `hasPart`'s `contains`, `minContains` | a class of files, its `sh:minCount` |
+| `unevaluatedItems: false` | the classes as `hasPart`'s range |
+| `text`'s `contentSchema` | a JSON Schema file the class `conformsTo` |
+| `examples` | in the `description` |
+| `if`, `not`, `anyOf` over the crate | nothing; MASP has no conditions |
+
+## Output and storage accounts
 
 `--dry-run` validates and prints the crate without signing in, as uploader `dry-run`;
 with `--json` it prints `{"id", "url"}` instead, the url on a placeholder `dryrun` account. Progress goes to

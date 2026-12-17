@@ -23,6 +23,8 @@ import (
 	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armsubscriptions"
+
+	"github.com/ImperialCollegeLondon/lbf-cli/profiles"
 )
 
 func TestDatasetFilesLayoutAndExclusions(t *testing.T) {
@@ -290,10 +292,9 @@ func TestCrateMatchesPythonShape(t *testing.T) {
 
 func TestProfileCannotReplaceBronze(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "fake", "profile.json"),
-		`{"$id": "`+bronzeProfileID(t)+`"}`)
+	writeFile(t, filepath.Join(root, "fake", crateName), maspCrate(bronzeProfileID(t), "Fake", nil))
 	if _, err := loadProfile(filepath.Join(root, "fake")); err == nil || !strings.Contains(err.Error(), "bronze") {
-		t.Fatalf("profile reusing bronze's $id accepted: %v", err)
+		t.Fatalf("profile reusing bronze's ID accepted: %v", err)
 	}
 }
 
@@ -390,29 +391,25 @@ func writeFile(t *testing.T, path, body string) {
 	}
 }
 
-const minimalSilverProfile = `{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://example.org/profiles/minimal-silver/0.1.0",
-  "$ref": "https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.9.0",
-  "required": ["isBasedOn", "mentions", "sample_id"],
-  "properties": {"sample_id": {"type": "string"}}
-}`
+var minimalSilverProfile = maspCrate("https://example.org/profiles/minimal-silver/0.1.0", "Minimal silver", []string{bronzeForTests},
+	propRule("#Root", "isBasedOn", `"sh:minCount": 1`),
+	propRule("#Root", "mentions", `"sh:minCount": 1`),
+	propRule("#Root", "sample_id", `"sh:minCount": 1`, "Text"))
 
-const cellPaintingProfile = `{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://example.org/profiles/cell-painting/0.1.0",
-  "$ref": "https://example.org/profiles/minimal-silver/0.1.0",
-  "required": ["plate_id"],
-  "properties": {
-    "plate_id": {"type": "string"},
-    "hasPart": {"allOf": [
-      {"contains": {"properties": {"@id": {"pattern": "(^|/)plate_map\\.csv$"}}}},
-      {"contains": {"properties": {"@id": {"pattern": "/features/.+\\.parquet$"}}}},
-      {"items": {"properties": {"@id": {"pattern": "^[^/]+/(plate_map\\.csv|features/.+|qc/.+)$"}}}}
-    ]},
-    "mentions": {"contains": {"properties": {"instrument": {"contains": {"properties": {"name": {"const": "CellProfiler"}}}}}}}
-  }
-}`
+var cellPaintingProfile = maspCrate("https://example.org/profiles/cell-painting/0.1.0", "Cell painting", []string{"https://example.org/profiles/minimal-silver/0.1.0"},
+	slices.Concat(
+		fileClass("#PlateMap", "The plate map", `/(^|\\/)plate_map\\.csv$/`, `"sh:minCount": 1`),
+		fileClass("#Features", "Features", `/\\/features\\/.+\\.parquet$/`, `"sh:minCount": 1`),
+		fileClass("#QC", "QC", `/^[^\\/]+\\/qc\\/.+$/`, ""), keptProfiles,
+		[]string{
+			propRule("#Root", "plate_id", `"sh:minCount": 1`, "Text"),
+			propRule("#Root", "hasPart", "", "#PlateMap", "#Features", "#QC", "#Kept"),
+			propRule("#Root", "mentions", "", "#Run"),
+			`{"@id": "#Run", "@type": "rdfs:Class", "name": "Run", "prov:specializationOf": {"@id": "http://schema.org/CreateAction"}}`,
+			propRule("#Run", "instrument", "", "#CellProfiler"),
+			`{"@id": "#CellProfiler", "@type": "rdfs:Class", "name": "CellProfiler", "prov:specializationOf": {"@id": "http://schema.org/SoftwareApplication"}, "sh:minCount": 1}`,
+			propRule("#CellProfiler", "name", "", "#cellprofiler"), valueOf("#cellprofiler", `"CellProfiler"`),
+		})...)
 
 func cellPaintingRun() publication {
 	return publication{
@@ -432,8 +429,8 @@ func cellPaintingRun() publication {
 
 func TestProfileChecksDataAndCrate(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "minimal-silver", "profile.json"), minimalSilverProfile)
-	writeFile(t, filepath.Join(root, "cell-painting", "profile.json"), cellPaintingProfile)
+	writeFile(t, filepath.Join(root, "minimal-silver", crateName), minimalSilverProfile)
+	writeFile(t, filepath.Join(root, "cell-painting", crateName), cellPaintingProfile)
 	prof, err := loadProfile(filepath.Join(root, "cell-painting"))
 	if err != nil {
 		t.Fatal(err)
@@ -447,7 +444,7 @@ func TestProfileChecksDataAndCrate(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"/profiles/bronze/0.9.0", "/profiles/minimal-silver/0.1.0", "/profiles/cell-painting/0.1.0", processRunCrate,
+		"/profiles/bronze/0.10.0", "/profiles/minimal-silver/0.1.0", "/profiles/cell-painting/0.1.0", processRunCrate,
 		`"isBasedOn": {`, `"mentions": {`, `"#source-20260101-x-y-0000"`, `"CreateAction"`, `"plate_id": "P001"`, `"name": "u@example.org"`,
 	} {
 		if !strings.Contains(string(crate), want) {
@@ -480,7 +477,7 @@ func TestProfileChecksDataAndCrate(t *testing.T) {
 
 func TestBronzeAppliesUnderAnyProfile(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "loose", "profile.json"), `{"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "https://example.org/profiles/loose/0.1.0"}`)
+	writeFile(t, filepath.Join(root, "loose", crateName), maspCrate("https://example.org/profiles/loose/0.1.0", "Loose", nil))
 	prof, err := loadProfile(filepath.Join(root, "loose"))
 	if err != nil {
 		t.Fatal(err)
@@ -497,19 +494,15 @@ func TestProvenanceRules(t *testing.T) {
 	data := filepath.Join(dir, "data")
 	writeFile(t, filepath.Join(data, "a.txt"), "a")
 	cases := map[string]string{
-		"unknown field":          `{"properties": {}, "instrumentz": []}`,
-		"parent without tools":   `{"derived_from": "20260101-x-y-0000"}`,
-		"tools without parent":   `{"instruments": [{"name": "a", "version": "1", "url": "u"}]}`,
-		"incomplete instrument":  `{"derived_from": "20260101-x-y-0000", "instruments": [{"name": "a"}]}`,
-		"bad parent id":          `{"derived_from": "../x", "instruments": [{"name": "a", "version": "1", "url": "https://a"}], "properties": {}}`,
-		"reserved property":      `{"properties": {"source_path": "/elsewhere"}}`,
-		"property named run":     `{"properties": {"run": "7"}}`,
-		"property uploader":      `{"properties": {"uploader": "x"}}`,
-		"property blob-location": `{"properties": {"blob-location": "x"}}`,
-		"property source-":       `{"properties": {"source-20260101-x-y-0000": "x"}}`,
-		"list property":          `{"properties": {"n": [1]}}`,
-		"trailing content":       `{"properties": {}} {"derived_from": "x"}`,
-		"url not a uri":          `{"derived_from": "20260101-x-y-0000", "instruments": [{"name": "a", "version": "1", "url": "not a url"}], "properties": {}}`,
+		"unknown field":         `{"properties": {}, "instrumentz": []}`,
+		"parent without tools":  `{"derived_from": "20260101-x-y-0000"}`,
+		"tools without parent":  `{"instruments": [{"name": "a", "version": "1", "url": "u"}]}`,
+		"incomplete instrument": `{"derived_from": "20260101-x-y-0000", "instruments": [{"name": "a"}]}`,
+		"bad parent id":         `{"derived_from": "../x", "instruments": [{"name": "a", "version": "1", "url": "https://a"}], "properties": {}}`,
+		"reserved property":     `{"properties": {"source_path": "/elsewhere"}}`,
+		"list property":         `{"properties": {"n": [1]}}`,
+		"trailing content":      `{"properties": {}} {"derived_from": "x"}`,
+		"url not a uri":         `{"derived_from": "20260101-x-y-0000", "instruments": [{"name": "a", "version": "1", "url": "not a url"}], "properties": {}}`,
 	}
 	for name, body := range cases {
 		path := filepath.Join(dir, strings.ReplaceAll(name, " ", "_")+".json")
@@ -617,8 +610,8 @@ func TestDataDir(t *testing.T) {
 
 func TestVersionedProfilesResolveSiblings(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "minimal-silver", "0.1.0", "profile.json"), minimalSilverProfile)
-	writeFile(t, filepath.Join(root, "cell-painting", "0.1.0", "profile.json"), cellPaintingProfile)
+	writeFile(t, filepath.Join(root, "minimal-silver", "0.1.0", crateName), minimalSilverProfile)
+	writeFile(t, filepath.Join(root, "cell-painting", "0.1.0", crateName), cellPaintingProfile)
 	prof, err := loadProfile(filepath.Join(root, "cell-painting", "0.1.0"))
 	if err != nil {
 		t.Fatal(err)
@@ -628,17 +621,17 @@ func TestVersionedProfilesResolveSiblings(t *testing.T) {
 	}
 }
 
-func TestUnrelatedProfileJSONNearbyIsIgnored(t *testing.T) {
+func TestUnrelatedCratesNearbyAreIgnored(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "app", "cfg", "profile.json"), `{"theme": "dark"}`)
-	writeFile(t, filepath.Join(root, "work", "notes", "profile.json"), `not json`)
-	writeFile(t, filepath.Join(root, "work", "myprof", "profile.json"), minimalSilverProfile)
+	writeFile(t, filepath.Join(root, "app", "cfg", crateName), `{"theme": "dark"}`)
+	writeFile(t, filepath.Join(root, "work", "notes", crateName), `not json`)
+	writeFile(t, filepath.Join(root, "work", "myprof", crateName), minimalSilverProfile)
 	if _, err := loadProfile(filepath.Join(root, "work", "myprof")); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(root, "work", "bad", "profile.json"), `{"theme": "dark"}`)
+	writeFile(t, filepath.Join(root, "work", "bad", crateName), `{"theme": "dark"}`)
 	if _, err := loadProfile(filepath.Join(root, "work", "bad")); err == nil {
-		t.Fatal("a profile without $id was accepted")
+		t.Fatal("a crate that is no profile was accepted")
 	}
 }
 
@@ -1033,7 +1026,7 @@ func TestStartupRemovesTheExeAnUpgradeSetAside(t *testing.T) {
 
 func TestCrateNamesProfilesByTitleAndVersion(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "profiles", "untitled", "1.2")
-	writeFile(t, filepath.Join(dir, "profile.json"), `{"$id": "https://example.org/profiles/untitled/1.2", "$ref": "`+bronzeProfileID(t)+`"}`)
+	writeFile(t, filepath.Join(dir, crateName), maspCrate("https://example.org/profiles/untitled/1.2", "", []string{bronzeProfileID(t)}))
 	prof, err := loadProfile(dir)
 	must(t, err)
 	prov := provenance{DerivedFrom: "20260101-x-y-0000", Instruments: []instrument{{"pipe", "1", "https://example.org/pipe"}}, Properties: map[string]string{}}
@@ -1049,7 +1042,7 @@ func TestCrateNamesProfilesByTitleAndVersion(t *testing.T) {
 	}
 	for id, want := range map[string][2]any{
 		processRunCrate:    {"Process Run Crate", "0.6"},
-		bronzeProfileID(t): {"Bronze dataset", "0.9.0"},
+		bronzeProfileID(t): {"Bronze dataset", "0.10.0"},
 		"https://example.org/profiles/untitled/1.2": {"https://example.org/profiles/untitled/1.2", "1.2"},
 	} {
 		if got[id] != want {
@@ -1060,7 +1053,7 @@ func TestCrateNamesProfilesByTitleAndVersion(t *testing.T) {
 
 func bronzeProfileID(t *testing.T) string {
 	t.Helper()
-	id, _, err := schemaHead(bronzeProfileJSON)
+	src, err := readProfile("", profiles.Bronze)
 	must(t, err)
-	return id
+	return src.head.id
 }

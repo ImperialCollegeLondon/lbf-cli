@@ -1,16 +1,10 @@
-// Package profiles holds the profiles compiled into lbf, and the schema every profile must meet.
+// Package profiles holds the profile compiled into lbf, and the schema every schema of a file's contents must meet.
 package profiles
 
 import _ "embed"
 
-//go:embed bronze/0.9.0/profile.json
+//go:embed bronze/0.10.0/ro-crate-metadata.json
 var Bronze []byte
 
-// Earlier bronze versions that lay the crate's root out as Bronze does, so profiles built on them still work.
-var EarlierBronze = [][]byte{bronze080}
-
-//go:embed bronze/0.8.0/profile.json
-var bronze080 []byte
-
-//go:embed profile.schema.json
-var Schema []byte
+//go:embed contents.schema.json
+var ContentsSchema []byte

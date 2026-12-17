@@ -49,7 +49,9 @@ func refs(ids []entity) any {
 const (
 	roCrateSpec = "https://w3id.org/ro/crate/1.3"
 	roleSchema  = "http://www.w3.org/ns/dx/prof/role/schema"
+	roleChecks  = "http://www.w3.org/ns/dx/prof/role/validation"
 	jsonSchema  = "https://json-schema.org/draft/2020-12/schema"
+	maspProfile = "https://language-research-technology.github.io/ro-crate-masp/profiles/ro-crate-masp/profile-crate/#profile"
 )
 
 // What lbf names a dataset and says of it when the publisher does not.
@@ -74,21 +76,21 @@ func (p publication) validate(t target) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	view, err := embeddedRoot(crate)
+	g, err := readGraph(crate)
 	if err != nil {
 		return time.Time{}, err
 	}
-	if err := p.Profile.validate(view); err != nil {
+	if err := p.Profile.validate(g); err != nil {
 		return time.Time{}, err
 	}
-	if err := p.Profile.validateContents(view, p.Files); err != nil {
+	if err := p.Profile.validateContents(g, p.Files); err != nil {
 		return time.Time{}, err
 	}
 	logf("[profile] meets %s\n", strings.Join(p.Profile.ids(), ", "))
 	return published, nil
 }
 
-// The files published from the folder, as opposed to the schemas the dataset carries beside them.
+// The files published from the folder, as opposed to the profiles the dataset carries beside them.
 func (p publication) dataFiles() int {
 	n := 0
 	for _, f := range p.Files {
@@ -109,22 +111,24 @@ func (p publication) crate(t target) ([]byte, error) {
 
 // RO-Crate 1.3, flattened; encoding/json sorts keys.
 func (p publication) buildCrate(t target, published time.Time) ([]byte, error) {
-	props, terms, described := p.properties(t)
+	props, terms, described := p.properties()
 	parts := make([]entity, len(p.Files))
 	for i, f := range p.Files {
 		parts[i] = ref(fileID(f.Rel))
 	}
 	root := entity{
-		"@id":                "./",
-		"@type":              "Dataset",
-		"identifier":         p.ID,
-		"name":               cmp.Or(p.Provenance.Name, defaultName(p.Source)),
-		"description":        cmp.Or(p.Provenance.Description, defaultDescription(p.Source, p.dataFiles(), p.Provenance.DerivedFrom)),
-		"datePublished":      timestamp(published),
-		"license":            ref(licenseURL),
-		"distribution":       ref("#blob-location"),
-		"additionalProperty": refs(refsTo(props)),
-		"hasPart":            refs(parts),
+		"@id":           "./",
+		"@type":         "Dataset",
+		"identifier":    p.ID,
+		"name":          cmp.Or(p.Provenance.Name, defaultName(p.Source)),
+		"description":   cmp.Or(p.Provenance.Description, defaultDescription(p.Source, p.dataFiles(), p.Provenance.DerivedFrom)),
+		"datePublished": timestamp(published),
+		"license":       ref(licenseURL),
+		"distribution":  ref("#blob-location"),
+		"hasPart":       refs(parts),
+	}
+	if len(props) > 0 {
+		root["additionalProperty"] = refs(refsTo(props))
 	}
 	graph := []entity{
 		root,
@@ -154,12 +158,31 @@ func (p publication) buildCrate(t target, published time.Time) ([]byte, error) {
 		}
 		root["conformsTo"] = refs(profiles)
 		if len(p.Profile.rules) > 0 {
-			graph = append(graph, entity{"@id": roleSchema, "@type": "DefinedTerm", "name": "Schema", "description": "A schema the profile's data must meet"})
-			graph = append(graph, entity{"@id": jsonSchema, "@type": "CreativeWork", "name": "JSON Schema 2020-12"})
+			graph = append(graph,
+				entity{"@id": roleSchema, "@type": "DefinedTerm", "name": "Schema", "description": "The rules the profile's data must meet"},
+				entity{"@id": maspProfile, "@type": []string{"CreativeWork", "Profile"}, "name": "RO-Crate MASP Profile"})
+		}
+		if slices.ContainsFunc(p.Profile.rules, func(r rule) bool { return len(r.contents) > 0 }) {
+			graph = append(graph,
+				entity{"@id": roleChecks, "@type": "DefinedTerm", "name": "Validation", "description": "What checks that data meets the profile"},
+				entity{"@id": jsonSchema, "@type": "CreativeWork", "name": "JSON Schema 2020-12"})
 		}
 	}
 	for _, f := range p.Files {
-		graph = append(graph, fileEntity(f))
+		file := fileEntity(f)
+		if schema := p.Profile.schemaURL(f.Rel); schema != "" {
+			file["url"] = schema
+		}
+		var schemas []entity
+		if !isProfileFile(f.Rel) {
+			for _, c := range p.Profile.contentsOf(file) {
+				schemas = append(schemas, ref(c.url))
+			}
+		}
+		if len(schemas) > 0 {
+			file[conformsLabel] = refs(schemas)
+		}
+		graph = append(graph, file)
 	}
 	context := any(roCrateContext)
 	if len(terms) > 0 {
@@ -175,35 +198,27 @@ func (p publication) buildCrate(t target, published time.Time) ([]byte, error) {
 	}, "", "    ")
 }
 
-// lbf's own properties and those no profile declares, as PropertyValues; one a profile declares is a term of the root, with the entities that define the term and hold a quantity.
-func (p publication) properties(t target) (props []entity, terms map[string]any, described []entity) {
-	pv := func(name string, value any) entity {
-		return entity{"@id": "#" + fileID(name), "@type": "PropertyValue", "name": name, "value": value}
-	}
-	props = []entity{
-		pv("subscription_name", orUnknown(t.SubscriptionName)),
-		pv("subscription_id", orUnknown(t.SubscriptionID)),
-		pv("source_path", filepath.ToSlash(p.Source)),
-	}
+// The properties no profile declares, as PropertyValues; one a profile declares is a term of the root, with the entities that define the term and hold a quantity.
+func (p publication) properties() (props []entity, terms map[string]any, described []entity) {
 	terms = map[string]any{}
 	kinds := p.Profile.propertyKinds()
 	for _, name := range slices.Sorted(maps.Keys(p.Provenance.Properties)) {
 		kind, declared := kinds[name]
 		value := kind.value(p.Provenance.Properties[name])
 		if !declared {
-			props = append(props, pv(name, value))
+			props = append(props, entity{"@id": propertyID(name), "@type": "PropertyValue", "name": name, "value": value})
 			continue
 		}
 		terms[name] = value
 		if kind.quantity {
-			quantity := entity{"@id": "#" + fileID(name), "@type": "QuantitativeValue", "value": value}
+			quantity := entity{"@id": propertyID(name), "@type": "QuantitativeValue", "name": cmp.Or(kind.title, name), "value": value}
 			if kind.unitCode != "" {
 				quantity["unitCode"] = kind.unitCode
 			}
 			if kind.unitText != "" {
 				quantity["unitText"] = kind.unitText
 			}
-			terms[name] = ref("#" + fileID(name))
+			terms[name] = ref(propertyID(name))
 			described = append(described, quantity)
 		}
 		term := entity{"@id": propertyTerms + name, "@type": "rdf:Property", "name": cmp.Or(kind.title, name)}
@@ -214,6 +229,9 @@ func (p publication) properties(t target) (props []entity, terms map[string]any,
 	}
 	return props, terms, described
 }
+
+// Apart from every other entity's @id, so a property can have any name.
+func propertyID(name string) string { return "#property-" + fileID(name) }
 
 func parentID(id string) string { return "#source-" + id }
 
@@ -252,10 +270,14 @@ func fileEntity(f localFile) entity {
 	if format := mediaTypes[strings.ToLower(path.Ext(f.Rel))]; format != "" {
 		file["encodingFormat"] = format
 	}
-	if isProfileFile(f.Rel) {
+	if isProfileFile(f.Rel) && path.Base(f.Rel) == crateName {
+		file["encodingFormat"] = "application/ld+json"
+		file["conformsTo"] = ref(maspProfile)
+		file["description"] = "A profile, exactly as this dataset was checked against it"
+	} else if isProfileFile(f.Rel) {
 		file["encodingFormat"] = "application/schema+json"
 		file["conformsTo"] = ref(jsonSchema)
-		file["description"] = "A profile's schema, exactly as this dataset was checked against it"
+		file["description"] = "What a profile says a file holds, exactly as this dataset was checked against it"
 	}
 	if f.SHA256 != "" {
 		file["sha256"] = f.SHA256
@@ -284,7 +306,7 @@ func (p publication) conformsTo() []string {
 	return ids
 }
 
-// A profile's entity: what it builds on, and the schema file the dataset was checked against, as the Profiles Vocabulary describes it.
+// A profile's entity: what it builds on, and the files the dataset was checked against, as the Profiles Vocabulary describes them.
 func (p *profile) crateEntities(uri string) []entity {
 	e := entity{"@id": uri, "@type": []string{"CreativeWork", "Profile"}, "name": uri}
 	if uri == processRunCrate {
@@ -296,24 +318,72 @@ func (p *profile) crateEntities(uri string) []entity {
 	if r.version != "" {
 		e["version"] = strings.TrimPrefix(r.version, "v")
 	}
-	if r.parent != "" {
-		e["isProfileOf"] = ref(r.parent)
+	if len(r.parents) > 0 {
+		var parents []entity
+		for _, parent := range r.parents {
+			parents = append(parents, ref(parent))
+		}
+		e["isProfileOf"] = refs(parents)
 	}
 	if r.raw == nil {
 		return []entity{e}
 	}
+	graph := []entity{e}
+	var resources []entity
+	describe := func(id, name, role, rel string) {
+		resources = append(resources, ref(id))
+		graph = append(graph, entity{"@id": id, "@type": []string{"CreativeWork", "ResourceDescriptor"}, "name": name,
+			"hasRole": ref(role), "hasArtifact": ref(fileID(rel))})
+	}
 	descriptor := "#profile-" + fileID(r.name+"-"+r.version)
-	e["hasResource"] = ref(descriptor)
-	return []entity{e, {"@id": descriptor, "@type": []string{"CreativeWork", "ResourceDescriptor"}, "name": "The schema of " + cmp.Or(r.title, uri),
-		"hasRole": ref(roleSchema), "hasArtifact": ref(fileID(r.file()))}}
+	describe(descriptor, "The rules of "+cmp.Or(r.title, uri), roleSchema, r.file())
+	for _, c := range r.schemas() {
+		describe(descriptor+"-"+fileID(strings.ReplaceAll(c.rel, "/", "-")), "What "+cmp.Or(r.title, uri)+" says a file holds", roleChecks, r.folder()+c.rel)
+		graph = append(graph, entity{"@id": c.url, "@type": "CreativeWork", "name": cmp.Or(c.schema.Title, c.rel),
+			"conformsTo": ref(jsonSchema)})
+	}
+	e["hasResource"] = refs(resources)
+	return graph
 }
 
-// The schema files a dataset carries, one for each profile it was checked against.
+// The profile's file schemas, once each, since several classes may share one.
+func (r rule) schemas() []contentRule {
+	var out []contentRule
+	for _, c := range r.contents {
+		if !slices.ContainsFunc(out, func(o contentRule) bool { return o.rel == c.rel }) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// The URL of the file schema a dataset keeps at this path, if it is one.
+func (p *profile) schemaURL(rel string) string {
+	if p == nil {
+		return ""
+	}
+	for _, r := range p.rules {
+		for _, c := range r.contents {
+			if r.folder()+c.rel == rel {
+				return c.url
+			}
+		}
+	}
+	return ""
+}
+
+// The files a dataset carries: each profile it was checked against, and the schemas that profile's files conform to.
 func (p *profile) files() []localFile {
 	var files []localFile
+	add := func(rel string, raw []byte) {
+		sum := sha256.Sum256(raw)
+		files = append(files, localFile{Rel: rel, Size: int64(len(raw)), Content: raw, SHA256: hex.EncodeToString(sum[:])})
+	}
 	for _, r := range p.rules {
-		sum := sha256.Sum256(r.raw)
-		files = append(files, localFile{Rel: r.file(), Size: int64(len(r.raw)), Content: r.raw, SHA256: hex.EncodeToString(sum[:])})
+		add(r.file(), r.raw)
+		for _, c := range r.schemas() {
+			add(r.folder()+c.rel, c.raw)
+		}
 	}
 	return files
 }
@@ -374,7 +444,7 @@ func readCrate(raw []byte) (storedCrate, error) {
 	return c, nil
 }
 
-// The files published from the folder, leaving out the schemas the dataset carries.
+// The files published from the folder, leaving out the profiles the dataset carries.
 func (c storedCrate) dataFiles() int {
 	n := 0
 	for _, f := range c.Files {
@@ -383,6 +453,16 @@ func (c storedCrate) dataFiles() int {
 		}
 	}
 	return n
+}
+
+// The first published file, whose path starts with the published folder's name.
+func (c storedCrate) firstDataFile() string {
+	for _, f := range c.Files {
+		if !isProfileFile(f.Rel) {
+			return f.Rel
+		}
+	}
+	return ""
 }
 
 func (c storedCrate) byPath() map[string]crateFile {
@@ -490,7 +570,7 @@ func referred(node map[string]any, key string, entities map[string]map[string]an
 	return out
 }
 
-// What the crate states about its dataset, leaving out lbf's own properties, and the profiles it declares; earlier versions record the parent as wasDerivedFrom and do not mention the run.
+// What the crate states about its dataset, leaving out the properties earlier versions added, and the profiles it declares; earlier versions record the parent as wasDerivedFrom and do not mention the run.
 func (c storedCrate) statement() (provenance, []string, error) {
 	p := provenance{Properties: propertyValues{}}
 	known := false
@@ -565,7 +645,8 @@ func (c storedCrate) statement() (provenance, []string, error) {
 		}
 	}
 	// What lbf wrote when the publisher gave nothing, this version or an earlier one, is not what they stated.
-	id, source := statedString(root, "identifier"), statedString(byName["source_path"], "value")
+	id := statedString(root, "identifier")
+	source, _, _ := strings.Cut(c.firstDataFile(), "/")
 	if p.Name == id || p.Name == defaultName(source) {
 		p.Name = ""
 	}
@@ -579,87 +660,7 @@ func (c storedCrate) statement() (provenance, []string, error) {
 	return p, conformsTo, nil
 }
 
-// Always lists in what profiles check, however many values the crate gives.
-var rootLists = []string{"hasPart", "conformsTo", "isBasedOn", "mentions", "instrument", "object", "hasResource"}
-
-// What profiles check: the crate's root with what it refers to written inside it, the published files, not the schemas, as hasPart, and additionalProperty keyed by name.
-func embeddedRoot(crate []byte) (map[string]any, error) {
-	var doc struct {
-		Graph []map[string]any `json:"@graph"`
-	}
-	if err := json.Unmarshal(crate, &doc); err != nil {
-		return nil, err
-	}
-	entities := map[string]map[string]any{}
-	for _, e := range doc.Graph {
-		entities[refID(e)] = e
-	}
-	root := entities["./"]
-	var parts []any
-	for _, part := range asList(root["hasPart"]) {
-		if id := refID(part); !isProfileFile(id) {
-			parts = append(parts, entities[id])
-		}
-	}
-	// A published file stays a reference wherever else the crate refers to it.
-	for _, part := range parts {
-		delete(entities, refID(part))
-	}
-	view := embedded(root, entities, []string{"./"})
-	view["hasPart"] = parts
-	return view, nil
-}
-
 func isProfileFile(rel string) bool { return strings.HasPrefix(rel, profilesDir+"/") }
-
-// An entity already being written, or one the crate does not hold, stays a reference.
-func embedded(node map[string]any, entities map[string]map[string]any, within []string) map[string]any {
-	out := map[string]any{}
-	for key, v := range node {
-		if v == nil {
-			continue
-		}
-		if key == "@id" || key == "@type" {
-			out[key] = v
-			continue
-		}
-		values := []any{}
-		seen := map[string]bool{}
-		for _, x := range asList(v) {
-			id := refID(x)
-			target, held := entities[id]
-			switch {
-			case id == "":
-				values = append(values, x)
-			case seen[id]:
-			case !held || slices.Contains(within, id):
-				values = append(values, map[string]any{"@id": id})
-			default:
-				values = append(values, embedded(target, entities, append(within, id)))
-			}
-			seen[id] = true
-		}
-		switch {
-		case key == "additionalProperty":
-			byName := map[string]any{}
-			for _, x := range values {
-				if pv, ok := x.(map[string]any); ok {
-					if name, ok := pv["name"].(string); ok {
-						pv = maps.Clone(pv)
-						delete(pv, "name")
-						byName[name] = pv
-					}
-				}
-			}
-			out[key] = byName
-		case slices.Contains(rootLists, key) || len(values) != 1:
-			out[key] = values
-		default:
-			out[key] = values[0]
-		}
-	}
-	return out
-}
 
 // Percent-encodes like Python's urllib.parse.quote, as ro-crate-py does.
 func fileID(rel string) string {

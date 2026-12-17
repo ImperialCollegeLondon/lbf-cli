@@ -14,6 +14,7 @@ import (
 	"strings"
 )
 
+// What earlier versions added to every crate, which reading one back leaves out.
 var lbfProperties = []string{"subscription_name", "subscription_id", "source_path"}
 
 type instrument struct {
@@ -202,18 +203,13 @@ func (p provenance) check() error {
 	}
 	for _, k := range lbfProperties {
 		if _, ok := p.Properties[k]; ok {
-			return fmt.Errorf("property %q is set by lbf and cannot be supplied", k)
+			return fmt.Errorf("property %q is one earlier versions of lbf set, so it would not be read back; choose another name", k)
 		}
 	}
 	for k := range p.Properties {
-		if clashes(k) {
-			return fmt.Errorf("property %q would clash with an entity or keyword in the crate; choose another name", k)
+		if strings.HasPrefix(k, "@") {
+			return fmt.Errorf("property %q starts with @, as JSON-LD's keywords do; choose another name", k)
 		}
 	}
 	return nil
-}
-
-// Whether a property's name, as an @id, is one lbf gives an entity of the crate, or is a JSON-LD keyword.
-func clashes(name string) bool {
-	return name == "uploader" || name == "blob-location" || name == "run" || strings.HasPrefix(name, "source-") || strings.HasPrefix(name, "profile-") || strings.HasPrefix(name, "@")
 }

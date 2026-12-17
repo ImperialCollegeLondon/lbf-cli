@@ -6,9 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
+	"github.com/ImperialCollegeLondon/lbf-cli/profiles"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/santhosh-tekuri/jsonschema/v6/kind"
 	"golang.org/x/text/language"
@@ -21,14 +26,136 @@ const contentProblems = 5
 // The tables lbf reads, by media type and what separates their columns.
 var tables = map[string]rune{"text/csv": ',', "text/tab-separated-values": '\t'}
 
-// The library compiles a contentSchema only for a media type it can read; lbf reads the files itself, so these are never called.
-func registerTables(c *jsonschema.Compiler) {
-	c.AssertContent()
-	for name := range tables {
-		c.RegisterContentMediaType(&jsonschema.MediaType{Name: name,
-			Validate:      func([]byte) error { return nil },
-			UnmarshalJSON: func([]byte) (any, error) { return nil, nil }})
+// The kinds of file whose contents lbf reads, by the encodingFormat it records for them.
+var readable = []string{"text/csv", "text/tab-separated-values", "application/json"}
+
+// What the files of one class hold: a JSON Schema beside the profile, which the class's conformsTo names.
+type contentRule struct {
+	class     *classRule
+	url, rel  string
+	mediaType string
+	raw       []byte
+	schema    *jsonschema.Schema
+	compiler  *jsonschema.Compiler
+}
+
+const contentsSchemaID = "https://github.com/ImperialCollegeLondon/lbf-cli/blob/main/profiles/contents.schema.json"
+
+var contentsSchema = sync.OnceValue(func() *jsonschema.Compiler {
+	c, err := compilerOf(contentsSchemaID, profiles.ContentsSchema)
+	if err != nil {
+		panic(err)
 	}
+	return c
+})
+
+func compilerOf(id string, raw []byte) (*jsonschema.Compiler, error) {
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	c := jsonschema.NewCompiler()
+	c.AssertFormat()
+	return c, c.AddResource(id, doc)
+}
+
+// The schemas a profile's file classes conform to, read from beside the profile crate.
+func readContents(src profileSource, m *maspRules) ([]contentRule, []string) {
+	var out []contentRule
+	var problems []string
+	base, _, _ := strings.Cut(src.head.id, "#")
+	base = strings.TrimSuffix(strings.TrimSuffix(base, crateName), "/") + "/"
+	for _, class := range m.classes {
+		conforms := class.rule(conformsLabel)
+		if !class.is(fileType) || conforms == nil {
+			continue
+		}
+		say := func(format string, a ...any) { problems = append(problems, conforms.id+": "+fmt.Sprintf(format, a...)) }
+		var urls []string
+		for _, v := range conforms.values {
+			for _, want := range v.literals {
+				urls = append(urls, refID(want))
+			}
+		}
+		if len(urls) != 1 || len(conforms.classes)+len(conforms.entities)+len(conforms.primitives) > 0 {
+			say("must allow only one PropertyValue, whose value is the @id of a JSON Schema in the profile's folder")
+			continue
+		}
+		rel, beside := strings.CutPrefix(urls[0], base)
+		if !beside || !fs.ValidPath(rel) || rel == crateName {
+			say("conforms to %s, which lbf cannot check; name a JSON Schema in the profile's folder, as %s<file>", urls[0], base)
+			continue
+		}
+		mediaType := class.rule("encodingFormat").only()
+		if !slices.Contains(readable, mediaType) {
+			say("lbf reads only %s; give %s an encodingFormat rule whose PropertyValue is one of them", strings.Join(readable, ", "), class.id)
+			continue
+		}
+		c := contentRule{class: class, url: urls[0], rel: rel, mediaType: mediaType}
+		var err error
+		if c.raw, err = os.ReadFile(filepath.Join(filepath.Dir(src.path), filepath.FromSlash(rel))); err != nil {
+			say("%v", err)
+			continue
+		}
+		if found := c.schemaProblems(); len(found) > 0 {
+			for _, p := range found {
+				problems = append(problems, rel+" "+p)
+			}
+			continue
+		}
+		if c.compiler, err = compilerOf(c.url, c.raw); err == nil {
+			c.schema, err = c.compiler.Compile(c.url)
+		}
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s: %v", rel, err))
+			continue
+		}
+		out = append(out, c)
+	}
+	return out, problems
+}
+
+// What in a file's schema nothing would check, found by the schema every one must meet.
+func (c contentRule) schemaProblems() []string {
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(c.raw))
+	if err != nil {
+		return []string{"is not JSON: " + err.Error()}
+	}
+	at := contentsSchemaID
+	if _, isTable := tables[c.mediaType]; isTable {
+		at += "#/$defs/table"
+	}
+	pr := message.NewPrinter(language.English)
+	var out []string
+	var read func(error)
+	read = func(err error) {
+		e, ok := err.(*jsonschema.ValidationError)
+		if !ok {
+			return
+		}
+		at := "/" + strings.Join(e.InstanceLocation, "/")
+		extra, names := e.ErrorKind.(*kind.AdditionalProperties)
+		rule, _ := contentsSchema().Compile(e.SchemaURL)
+		switch {
+		case rule != nil && rule.Description != "" && names:
+			out = append(out, fmt.Sprintf("%s: %s %s", at, strings.Join(extra.Properties, ", "), rule.Description))
+		case rule != nil && rule.Description != "":
+			out = append(out, at+": "+rule.Description)
+		case names:
+			for _, name := range extra.Properties {
+				out = append(out, at+": "+name+" is not a JSON Schema keyword lbf checks, so nothing would check it")
+			}
+		case len(e.Causes) == 0:
+			out = append(out, at+": "+plainMessage(e.ErrorKind, pr))
+		default:
+			for _, cause := range e.Causes {
+				read(cause)
+			}
+		}
+	}
+	read(contentsSchema().MustCompile(at).Validate(doc))
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // A schema, then each it refers to in turn.
@@ -40,62 +167,42 @@ func through(s *jsonschema.Schema) []*jsonschema.Schema {
 	return out
 }
 
-// The text schemas that apply to each file, by its @id: the annotations JSON Schema collects from every subschema the crate meets.
-func textSchemas(s *jsonschema.Schema, v any, out map[string][]*jsonschema.Schema) {
-	if s == nil || s.Validate(v) != nil {
-		return
+// The file schemas this file's kind must conform to, which lbf states of it and then checks.
+func (p *profile) contentsOf(file map[string]any) []contentRule {
+	var out []contentRule
+	if p == nil {
+		return nil
 	}
-	if s.If != nil && s.If.Validate(v) == nil {
-		textSchemas(s.Then, v, out)
-	} else if s.If != nil {
-		textSchemas(s.Else, v, out)
-	}
-	for _, sub := range slices.Concat([]*jsonschema.Schema{s.Ref, s.If}, s.AllOf, s.AnyOf, s.OneOf) {
-		textSchemas(sub, v, out)
-	}
-	switch v := v.(type) {
-	case []any:
-		for _, item := range v {
-			textSchemas(s.Contains, item, out)
-			textSchemas(s.Items2020, item, out)
-		}
-	case map[string]any:
-		for name, sub := range s.DependentSchemas {
-			if _, given := v[name]; given {
-				textSchemas(sub, v, out)
+	for _, r := range p.rules {
+		for _, c := range r.contents {
+			check := newChecker(&graph{byID: map[string]map[string]any{refID(file): file}})
+			broken := slices.ContainsFunc(check.failures(file, c.class), func(f failure) bool { return f.rule.label != conformsLabel })
+			if check.matches(file, c.class) && !broken && !slices.ContainsFunc(out, func(o contentRule) bool { return o.url == c.url }) {
+				out = append(out, c)
 			}
 		}
-		if parts, ok := v["hasPart"]; ok {
-			textSchemas(s.Properties["hasPart"], parts, out)
-		}
-		id := refID(v)
-		if text := s.Properties["text"]; text != nil && id != "./" && !slices.Contains(out[id], text) {
-			out[id] = append(out[id], text)
-		}
 	}
+	return out
 }
 
-// Checks what the files hold once the crate itself meets the profile, as JSON Schema asks of contentSchema.
-func (p *profile) validateContents(view map[string]any, files []localFile) error {
-	crate, err := asInstance(view)
-	if err != nil {
-		return err
-	}
+// Checks what the files hold, once the crate itself meets every profile.
+func (p *profile) validateContents(g *graph, files []localFile) error {
 	pr := message.NewPrinter(language.English, message.Catalog(plainWords))
 	for _, r := range p.rules {
-		if !bytes.Contains(r.raw, []byte(`"contentSchema"`)) {
-			continue
-		}
-		texts := map[string][]*jsonschema.Schema{}
-		textSchemas(r.schema, crate, texts)
 		var problems []string
 		for _, f := range files {
-			for _, text := range texts[fileID(f.Rel)] {
-				found, err := p.contentProblems(f, text, pr)
-				if err != nil {
-					return fmt.Errorf("%s: %w", f.Rel, err)
+			for _, url := range referencesOf(g.byID[fileID(f.Rel)][conformsLabel]) {
+				for _, c := range r.contents {
+					if c.url != url {
+						continue
+					}
+					found, err := c.problems(f, pr)
+					if err != nil {
+						return fmt.Errorf("%s: %w", f.Rel, err)
+					}
+					problems = append(problems, found...)
+					break
 				}
-				problems = append(problems, found...)
 			}
 		}
 		if len(problems) > 0 {
@@ -105,35 +212,38 @@ func (p *profile) validateContents(view map[string]any, files []localFile) error
 	return nil
 }
 
-func (p *profile) contentProblems(f localFile, text *jsonschema.Schema, pr *message.Printer) ([]string, error) {
-	if text.ContentSchema == nil {
-		return nil, errors.New("the profile checks its text in a way lbf cannot; see 'lbf profiles check'")
-	}
+func (c contentRule) hint(schemaURL string) string {
+	s, _ := c.compiler.Compile(schemaURL)
+	return note(annotations(s))
+}
+
+func (c contentRule) problems(f localFile, pr *message.Printer) ([]string, error) {
 	in, err := f.open()
 	if err != nil {
 		return nil, err
 	}
 	defer in.Close()
-	if comma, ok := tables[text.ContentMediaType.Name]; ok {
-		return p.tableProblems(f.Rel, in, comma, text.ContentSchema, pr)
+	if comma, ok := tables[c.mediaType]; ok {
+		return c.tableProblems(f.Rel, in, comma, pr)
 	}
 	doc, err := jsonschema.UnmarshalJSON(in)
 	if err != nil {
 		return []string{fmt.Sprintf("  %s: is not JSON (%v)", f.Rel, err)}, nil
 	}
 	var out []string
-	for _, e := range leaves(text.ContentSchema.Validate(doc)) {
+	for _, e := range leaves(c.schema.Validate(doc)) {
 		at := f.Rel
 		if len(e.InstanceLocation) > 0 {
 			at += ", " + strings.Join(e.InstanceLocation, "/")
 		}
-		out = append(out, "  "+at+": "+plainMessage(e.ErrorKind, pr)+p.hint(e.SchemaURL))
+		out = append(out, "  "+at+": "+plainMessage(e.ErrorKind, pr)+c.hint(e.SchemaURL))
 	}
 	return out[:min(len(out), contentProblems)], nil
 }
 
 // A table's rows, each an object keyed by the header, with an empty cell left out; rows count the header, as a spreadsheet does.
-func (p *profile) tableProblems(name string, in io.Reader, comma rune, table *jsonschema.Schema, pr *message.Printer) ([]string, error) {
+func (c contentRule) tableProblems(name string, in io.Reader, comma rune, pr *message.Printer) ([]string, error) {
+	table := c.schema
 	cells, header, err := readTable(in, comma)
 	if err != nil {
 		return []string{fmt.Sprintf("  %s: %v", name, err)}, nil
@@ -149,7 +259,7 @@ func (p *profile) tableProblems(name string, in io.Reader, comma rune, table *js
 		}
 		for _, column := range s.Required {
 			if !slices.Contains(header, column) {
-				out = append(out, fmt.Sprintf("  %s: has no column %s%s", name, column, p.hintFor(columns[column])))
+				out = append(out, fmt.Sprintf("  %s: has no column %s%s", name, column, note(annotations(columns[column]))))
 			}
 		}
 	}
@@ -185,7 +295,7 @@ func (p *profile) tableProblems(name string, in io.Reader, comma rune, table *js
 				out = append(out, at+plainMessage(e.ErrorKind, pr))
 			default:
 				column := e.InstanceLocation[0]
-				out = append(out, fmt.Sprintf("%s%s %q: %s%s", at, column, valueText(row[column]), plainMessage(e.ErrorKind, pr), p.hintFor(columns[column])))
+				out = append(out, fmt.Sprintf("%s%s %q: %s%s", at, column, valueText(row[column]), plainMessage(e.ErrorKind, pr), note(annotations(columns[column]))))
 			}
 		}
 	}

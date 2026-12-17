@@ -55,61 +55,10 @@ func derivedPublication(t *testing.T, prof *profile) publication {
 	}
 }
 
-func TestProfilesCheckTheRootWithWhatItRefersToInside(t *testing.T) {
-	prof, err := loadProfiles(nil)
-	must(t, err)
-	pub := derivedPublication(t, prof)
-	pub.Files = append(pub.Files, localFile{Rel: profilesDir + "/bronze/0.9.0/profile.json", Size: 1})
-	crate, err := pub.buildCrate(target{User: "u", Container: "silver"}, time.Now())
-	must(t, err)
-	view, err := embeddedRoot(crate)
-	must(t, err)
-	at := func(v any, path ...any) any {
-		for _, step := range path {
-			switch step := step.(type) {
-			case string:
-				m, _ := v.(map[string]any)
-				v = m[step]
-			case int:
-				l, _ := v.([]any)
-				if step >= len(l) {
-					return nil
-				}
-				v = l[step]
-			}
-		}
-		return v
-	}
-	var bronze any
-	for _, p := range view["conformsTo"].([]any) {
-		if at(p, "hasResource") != nil {
-			bronze = p
-		}
-	}
-	for _, c := range []struct {
-		what      string
-		got, want any
-	}{
-		{"an entity the root refers to", at(view, "creator", "name"), "u"},
-		{"one two references away", at(view, "mentions", 0, "instrument", 0, "version"), "0.1.0"},
-		{"a single parent, in a list", at(view, "isBasedOn", 0, "identifier"), "20261007-causal-bison-9ece"},
-		{"a property no profile declares", at(view, "additionalProperty", "plate_id", "value"), "P-0001"},
-		{"an @id, as the crate writes it", at(bronze, "hasResource", 0, "hasRole", "@id"), roleSchema},
-		{"the root, referred to from inside", at(view, "mentions", 0, "result", "@id"), "./"},
-	} {
-		if c.got != c.want {
-			t.Errorf("%s: %v, not %v", c.what, c.got, c.want)
-		}
-	}
-	if parts := view["hasPart"].([]any); len(parts) != 1 || at(parts[0], "@id") != "plate1/readings.csv" {
-		t.Errorf("hasPart lists more than the published files: %v", parts)
-	}
-}
-
 func TestCrateUsesOnlyTermsItsContextDefines(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "minimal-silver", "0.1.0", "profile.json"), minimalSilverProfile)
-	writeFile(t, filepath.Join(root, "cell-painting", "0.1.0", "profile.json"), cellPaintingProfile)
+	writeFile(t, filepath.Join(root, "minimal-silver", "0.1.0", crateName), minimalSilverProfile)
+	writeFile(t, filepath.Join(root, "cell-painting", "0.1.0", crateName), cellPaintingProfile)
 	prof, err := loadProfile(filepath.Join(root, "cell-painting", "0.1.0"))
 	must(t, err)
 	pub := derivedPublication(t, prof)
@@ -266,15 +215,15 @@ func TestPropertyNamesAreSafeInTheCrate(t *testing.T) {
 	prof, err := loadProfile("")
 	must(t, err)
 	pub := publication{ID: newID(), Source: "/data/run1", Files: []localFile{{Rel: "run1/a", Size: 1}},
-		Provenance: provenance{Properties: map[string]string{"plate id": "P 1", "a/b": "c"}}, Profile: prof}
+		Provenance: provenance{Properties: map[string]string{"plate id": "P 1", "a/b": "c", "run": "7", "uploader": "x", "source-1": "y"}}, Profile: prof}
 	crate, err := pub.crate(target{User: "u"})
 	must(t, err)
-	if !strings.Contains(string(crate), `"@id": "#plate%20id"`) {
+	if !strings.Contains(string(crate), `"@id": "#property-plate%20id"`) {
 		t.Fatalf("property id not encoded:\n%s", crate)
 	}
 	stated, _, err := statementOf(crate)
 	must(t, err)
-	if stated.Properties["plate id"] != "P 1" || stated.Properties["a/b"] != "c" {
+	if stated.Properties["plate id"] != "P 1" || stated.Properties["a/b"] != "c" || stated.Properties["run"] != "7" || stated.Properties["uploader"] != "x" || stated.Properties["source-1"] != "y" {
 		t.Fatalf("read back %v", stated.Properties)
 	}
 }

@@ -13,10 +13,10 @@ and the dataset has `"plate_id": "P-0001"`.
 
 What a property means is said where it is declared and where it is used:
 
-- The profile that declares it gives its `title`, `description`, type and
+- The profile that declares it gives its `name`, `description`, type and
   rules. Each dataset keeps the profiles it met under `ro-crate-profiles/`.
 - The crate defines the term itself, as an `rdf:Property` whose `name` and
-  `description` are the profile's `title` and `description`.
+  `description` are those of the profile's rule.
 
 One name is one property, whichever profile declares it, so two profiles that
 both ask for `plate_id` ask for the same thing.

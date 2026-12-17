@@ -61,7 +61,7 @@ func preparePublication(input string, provFlags provenanceFlags, profileDirs []s
 		return publication{}, fmt.Errorf("%s contains no files to upload", input)
 	}
 	if top, _, _ := strings.Cut(files[0].Rel, "/"); nameKey(top) == nameKey(profilesDir) {
-		return publication{}, fmt.Errorf("%s is named %s, which lbf keeps for the schemas a dataset was checked against; publish it under another name", input, top)
+		return publication{}, fmt.Errorf("%s is named %s, which lbf keeps for the profiles a dataset was checked against; publish it under another name", input, top)
 	}
 	files = append(files, prof.files()...)
 	if problems := blobNameProblems(id, files); len(problems) > 0 {
