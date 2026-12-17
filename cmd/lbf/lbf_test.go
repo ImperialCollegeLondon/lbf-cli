@@ -393,8 +393,9 @@ func writeFile(t *testing.T, path, body string) {
 const minimalSilverProfile = `{
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.org/profiles/minimal-silver/0.1.0",
-  "$ref": "https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.8.0",
-  "required": ["isBasedOn", "mentions", "sample_id"]
+  "$ref": "https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.9.0",
+  "required": ["isBasedOn", "mentions", "sample_id"],
+  "properties": {"sample_id": {"type": "string"}}
 }`
 
 const cellPaintingProfile = `{
@@ -403,6 +404,7 @@ const cellPaintingProfile = `{
   "$ref": "https://example.org/profiles/minimal-silver/0.1.0",
   "required": ["plate_id"],
   "properties": {
+    "plate_id": {"type": "string"},
     "hasPart": {"allOf": [
       {"contains": {"properties": {"@id": {"pattern": "(^|/)plate_map\\.csv$"}}}},
       {"contains": {"properties": {"@id": {"pattern": "/features/.+\\.parquet$"}}}},
@@ -445,7 +447,7 @@ func TestProfileChecksDataAndCrate(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"/profiles/bronze/0.8.0", "/profiles/minimal-silver/0.1.0", "/profiles/cell-painting/0.1.0", processRunCrate,
+		"/profiles/bronze/0.9.0", "/profiles/minimal-silver/0.1.0", "/profiles/cell-painting/0.1.0", processRunCrate,
 		`"isBasedOn": {`, `"mentions": {`, `"#source-20260101-x-y-0000"`, `"CreateAction"`, `"plate_id": "P001"`, `"name": "u@example.org"`,
 	} {
 		if !strings.Contains(string(crate), want) {
@@ -1047,7 +1049,7 @@ func TestCrateNamesProfilesByTitleAndVersion(t *testing.T) {
 	}
 	for id, want := range map[string][2]any{
 		processRunCrate:    {"Process Run Crate", "0.6"},
-		bronzeProfileID(t): {"Bronze dataset", "0.8.0"},
+		bronzeProfileID(t): {"Bronze dataset", "0.9.0"},
 		"https://example.org/profiles/untitled/1.2": {"https://example.org/profiles/untitled/1.2", "1.2"},
 	} {
 		if got[id] != want {

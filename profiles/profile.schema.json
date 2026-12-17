@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ImperialCollegeLondon/lbf-cli/blob/main/profiles/profile.schema.json",
+  "title": "lbf profile",
+  "$comment": "What lbf asks of a profile beyond being JSON Schema 2020-12, so that nothing in one is passed over in silence. Where a rule has a description, lbf says it when a profile breaks the rule.",
+  "$ref": "any-schema",
+  "type": "object",
+  "required": ["$id"],
+  "properties": {
+    "$schema": {
+      "const": "https://json-schema.org/draft/2020-12/schema",
+      "description": "must be https://json-schema.org/draft/2020-12/schema; earlier drafts ignore what is beside a $ref, so part of the profile would check nothing"
+    },
+    "additionalProperties": {"$ref": "#/$defs/open"},
+    "unevaluatedProperties": {"$ref": "#/$defs/open"},
+    "properties": {"properties": {"hasPart": {"$ref": "#/$defs/files"}}},
+    "allOf": {"items": {"properties": {"properties": {"properties": {"hasPart": {"$ref": "#/$defs/files"}}}}}}
+  },
+  "$defs": {
+    "open": {
+      "not": {"const": false},
+      "description": "false would refuse the crate's own terms, such as hasPart; leave it out"
+    },
+    "files": {
+      "properties": {
+        "contains": {"$ref": "#/$defs/file"},
+        "items": {"$ref": "#/$defs/file"},
+        "allOf": {"items": {"$ref": "#/$defs/files"}},
+        "anyOf": {"items": {"$ref": "#/$defs/files"}},
+        "oneOf": {"items": {"$ref": "#/$defs/files"}}
+      }
+    },
+    "file": {
+      "properties": {
+        "properties": {
+          "properties": {
+            "@id": true, "@type": true, "name": true, "contentSize": true, "encodingFormat": true,
+            "text": {"$ref": "#/$defs/text"}
+          },
+          "additionalProperties": false,
+          "description": "names something lbf does not record of a file; it records @id, @type, name, contentSize and encodingFormat, and reads text"
+        },
+        "allOf": {"items": {"$ref": "#/$defs/file"}},
+        "anyOf": {"items": {"$ref": "#/$defs/file"}},
+        "oneOf": {"items": {"$ref": "#/$defs/file"}},
+        "if": {"$ref": "#/$defs/file"},
+        "then": {"$ref": "#/$defs/file"},
+        "else": {"$ref": "#/$defs/file"}
+      }
+    },
+    "text": {
+      "allOf": [
+        {
+          "required": ["contentMediaType", "contentSchema"],
+          "properties": {
+            "contentMediaType": {"enum": ["text/csv", "text/tab-separated-values", "application/json"]},
+            "contentSchema": true, "title": true, "description": true, "$comment": true
+          },
+          "additionalProperties": false,
+          "description": "must have a contentMediaType of text/csv, text/tab-separated-values or application/json and a contentSchema, and nothing else that checks"
+        },
+        {
+          "if": {"properties": {"contentMediaType": {"const": "application/json"}}},
+          "else": {
+            "properties": {
+              "contentSchema": {
+                "required": ["items"],
+                "properties": {"type": {"const": "array"}, "items": true, "minItems": true, "title": true, "description": true, "$comment": true},
+                "additionalProperties": false,
+                "description": "must be an array whose items describe one row, with no other check than minItems, since lbf reads a table a row at a time"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "any-schema": {
+      "$id": "any-schema",
+      "$dynamicAnchor": "meta",
+      "$ref": "https://json-schema.org/draft/2020-12/schema",
+      "patternProperties": {
+        "^x-": true,
+        "^[$](schema|id|ref|anchor|dynamicRef|dynamicAnchor|vocabulary|comment|defs)$": true,
+        "^(allOf|anyOf|oneOf|not|if|then|else|dependentSchemas|prefixItems|items|contains|properties|patternProperties|additionalProperties|propertyNames|unevaluatedItems|unevaluatedProperties)$": true,
+        "^(type|enum|const|multipleOf|maximum|exclusiveMaximum|minimum|exclusiveMinimum|maxLength|minLength|pattern|maxItems|minItems|uniqueItems|maxContains|minContains|maxProperties|minProperties|required|dependentRequired)$": true,
+        "^(title|description|default|deprecated|readOnly|writeOnly|examples|format|contentEncoding|contentMediaType|contentSchema)$": true
+      },
+      "additionalProperties": false
+    }
+  }
+}

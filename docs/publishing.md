@@ -7,7 +7,7 @@ logins need the OS credential store, so the static Linux build uses `az` or
 stops with nothing uploaded if not.
 
 Every publish is validated before anything is uploaded. Every dataset must meet
-the bronze profile (`profiles/bronze/0.8.0/profile.json`, compiled into the binary),
+the bronze profile (`profiles/bronze/0.9.0/profile.json`, compiled into the binary),
 plus each one given with `--profile`. Derived datasets record what they came from:
 
 ```
@@ -59,9 +59,12 @@ is the parent, `mentions` the run with its `instrument`s, and `license`,
 `mentions`, `instrument`, `object` and `hasResource` are lists however many
 values they hold, and `additionalProperty` is keyed by each property's name.
 
-A profile declares a property by naming it where it names the crate's own
-terms: in its `properties` or `required`, or in a condition on the root such as
-`if` and `then`. lbf then writes that property on the dataset under its name, as a term the crate defines
+To write one, start from a dataset you have: `lbf profiles new plate-read --from
+plate1/ --property plate_id` writes `profiles/plate-read/0.1.0/profile.json`,
+which asks for the files and table columns the example has, for you to edit.
+
+A profile declares a property by listing it in its own `properties`, beside the
+crate's terms; its `required` and any condition can then use it. lbf then writes that property on the dataset under its name, as a term the crate defines
 ([docs/properties.md](properties.md)), where the profile checks it like any
 other field:
 
@@ -82,7 +85,7 @@ keyed by name, as lbf's own (`subscription_name`, `subscription_id`,
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.org/profiles/plate-read/0.1.0",
-  "$ref": "https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.8.0",
+  "$ref": "https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.9.0",
   "title": "Plate read",
   "required": ["plate_id"],
   "properties": {
@@ -99,6 +102,38 @@ keyed by name, as lbf's own (`subscription_name`, `subscription_id`,
 }
 ```
 
+### Which files, and what they hold
+
+`hasPart` is a list, so a rule for a kind of file is a `contains`, matched on
+the file's `@id`: its path from the published folder's name down, with a space
+written `%20`. One is needed unless `minContains` says otherwise (`0` for a file
+that need not be there), and `"unevaluatedItems": false` refuses every file no
+rule asks for:
+
+```json
+"hasPart": {
+  "allOf": [
+    {"description": "The reader's export",
+     "contains": {"required": ["@id"], "properties": {
+       "@id": {"pattern": "^[^/]+/readings\\.csv$"},
+       "text": {"contentMediaType": "text/csv", "contentSchema": {
+         "type": "array", "items": {
+           "required": ["well", "absorbance"],
+           "properties": {"well": {"type": "string"}, "absorbance": {"type": "number", "minimum": 0}}}}}}}},
+    {"description": "Photos, if any were taken", "minContains": 0,
+     "contains": {"required": ["@id"], "properties": {"@id": {"pattern": "^[^/]+/photos/[^/]+\\.jpg$"}}}}
+  ],
+  "unevaluatedItems": false
+}
+```
+
+A file's `text` is what it holds, and its `contentSchema` is checked for every
+file the rule matches, once the crate itself meets the profile. lbf reads
+`text/csv` and `text/tab-separated-values` a row at a time, each row an object
+keyed by the header, and `application/json` whole. A cell becomes the `type` its
+column asks for, and an empty cell is left out, so `required` means a column that
+is there and filled in. The crate never holds a file's `text`.
+
 A profile's `title`, `description` and `examples` are what lbf says when a
 dataset falls short, in terms of the flag that fixes it:
 
@@ -110,12 +145,16 @@ dataset does not meet profile Plate read (https://example.org/profiles/plate-rea
       Plate barcode; On the side of the plate; e.g. P-0001
 ```
 
-`lbf profiles check <dir>` finds what nothing would check or no publisher could
-give well: keywords that are not JSON Schema's, properties without a type,
-title, description or examples, examples that break their own rules, and a
-unit without its URL. Run it before anyone publishes against a profile. A
-profile that still has bronze 0.7.0's `$defs/properties` is refused, since
-nothing would check it.
+lbf refuses a profile with a part nothing would check: a keyword that is not JSON
+Schema's (`x-` ones are allowed), an earlier draft, a file term lbf does not
+record, a property used but not declared, or bronze 0.7.0's `$defs/properties`.
+Most of that is itself a schema, [`profiles/profile.schema.json`](../profiles/profile.schema.json).
+`lbf profiles check <dir>` also finds what no publisher could give well: properties
+without a type, title, description or examples, examples that break their own
+rules, and a unit without its URL. Run it before anyone publishes against a profile.
+
+A profile built on bronze 0.8.0 still works, since 0.9.0 lays the crate out the
+same way; its datasets record both.
 
 Each dataset keeps the exact schemas it met, bronze's included, as files beside
 the published folder: `ro-crate-profiles/<name>/<version>/profile.json`. The

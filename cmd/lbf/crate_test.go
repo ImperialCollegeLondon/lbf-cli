@@ -59,7 +59,7 @@ func TestProfilesCheckTheRootWithWhatItRefersToInside(t *testing.T) {
 	prof, err := loadProfiles(nil)
 	must(t, err)
 	pub := derivedPublication(t, prof)
-	pub.Files = append(pub.Files, localFile{Rel: profilesDir + "/bronze/0.8.0/profile.json", Size: 1})
+	pub.Files = append(pub.Files, localFile{Rel: profilesDir + "/bronze/0.9.0/profile.json", Size: 1})
 	crate, err := pub.buildCrate(target{User: "u", Container: "silver"}, time.Now())
 	must(t, err)
 	view, err := embeddedRoot(crate)

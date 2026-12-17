@@ -49,6 +49,7 @@ func refs(ids []entity) any {
 const (
 	roCrateSpec = "https://w3id.org/ro/crate/1.3"
 	roleSchema  = "http://www.w3.org/ns/dx/prof/role/schema"
+	jsonSchema  = "https://json-schema.org/draft/2020-12/schema"
 )
 
 // What lbf names a dataset and says of it when the publisher does not.
@@ -78,6 +79,9 @@ func (p publication) validate(t target) (time.Time, error) {
 		return time.Time{}, err
 	}
 	if err := p.Profile.validate(view); err != nil {
+		return time.Time{}, err
+	}
+	if err := p.Profile.validateContents(view, p.Files); err != nil {
 		return time.Time{}, err
 	}
 	logf("[profile] meets %s\n", strings.Join(p.Profile.ids(), ", "))
@@ -151,13 +155,7 @@ func (p publication) buildCrate(t target, published time.Time) ([]byte, error) {
 		root["conformsTo"] = refs(profiles)
 		if len(p.Profile.rules) > 0 {
 			graph = append(graph, entity{"@id": roleSchema, "@type": "DefinedTerm", "name": "Schema", "description": "A schema the profile's data must meet"})
-			var dialects []string
-			for _, r := range p.Profile.rules {
-				if d := jsonSchemaDialect(r.raw); r.raw != nil && !slices.Contains(dialects, d) {
-					dialects = append(dialects, d)
-					graph = append(graph, entity{"@id": d, "@type": "CreativeWork", "name": cmp.Or(dialectNames[d], d)})
-				}
-			}
+			graph = append(graph, entity{"@id": jsonSchema, "@type": "CreativeWork", "name": "JSON Schema 2020-12"})
 		}
 	}
 	for _, f := range p.Files {
@@ -256,7 +254,7 @@ func fileEntity(f localFile) entity {
 	}
 	if isProfileFile(f.Rel) {
 		file["encodingFormat"] = "application/schema+json"
-		file["conformsTo"] = ref(jsonSchemaDialect(f.Content))
+		file["conformsTo"] = ref(jsonSchema)
 		file["description"] = "A profile's schema, exactly as this dataset was checked against it"
 	}
 	if f.SHA256 != "" {
@@ -318,20 +316,6 @@ func (p *profile) files() []localFile {
 		files = append(files, localFile{Rel: r.file(), Size: int64(len(r.raw)), Content: r.raw, SHA256: hex.EncodeToString(sum[:])})
 	}
 	return files
-}
-
-var dialectNames = map[string]string{
-	"https://json-schema.org/draft/2020-12/schema": "JSON Schema 2020-12",
-	"https://json-schema.org/draft/2019-09/schema": "JSON Schema 2019-09",
-	"http://json-schema.org/draft-07/schema#":      "JSON Schema draft-07",
-}
-
-func jsonSchemaDialect(raw []byte) string {
-	var head struct {
-		Schema string `json:"$schema"`
-	}
-	_ = json.Unmarshal(raw, &head)
-	return cmp.Or(head.Schema, "https://json-schema.org/draft/2020-12/schema")
 }
 
 type crateFile struct {

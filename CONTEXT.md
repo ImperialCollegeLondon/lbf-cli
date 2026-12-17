@@ -40,7 +40,7 @@ A named value describing a dataset, e.g. `sample_id` or `wavelength_nm`: text, a
 _Avoid_: tag, metadata field
 
 **Profile**:
-A named, versioned JSON Schema a dataset must meet before it is published. It checks the crate's root with everything the root refers to written inside it: the files as `hasPart`, each property the profile declares under its name, and the rest under `additionalProperty`, keyed by name. Identified by a URI ending in its name and version, which the crate records, and the dataset keeps the schema itself. Profiles build on one another, and every dataset meets the bronze profile as well as its own.
+A named, versioned JSON Schema a dataset must meet before it is published. It checks the crate's root with everything the root refers to written inside it: the files as `hasPart`, each property the profile declares under its name, and the rest under `additionalProperty`, keyed by name. It can also check what a CSV, TSV or JSON file holds, as the file's `text`. Identified by a URI ending in its name and version, which the crate records, and the dataset keeps the schema itself. Profiles build on one another, and every dataset meets the bronze profile as well as its own.
 _Avoid_: schema, shape, contract
 
 **Crate**:
