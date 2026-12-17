@@ -5,7 +5,7 @@ Start here; [profile-skeleton](../profile-skeleton) shows more. How profiles
 work is in [docs/publishing.md](../../docs/publishing.md#profiles).
 
 ```
-profiles/example-profile-with-sample-id/0.2.0/ro-crate-metadata.json   bronze, plus a sample_id
+profiles/example-profile-with-sample-id/0.2.1/ro-crate-metadata.json   bronze, plus a sample_id
 data/readings.csv                                                      a dataset to publish
 ```
 
@@ -29,7 +29,7 @@ Most of the file is the same in every profile. To make your own, change:
 - The first declares `sample_id`: lbf writes it on the dataset as
   `"sample_id": "SAM-0001"`, a term the crate defines
   ([docs/properties.md](../../docs/properties.md)). `sh:minCount` 1 makes every publish give it.
-- The second is the form it takes. For any text, make `rangeIncludes` `{"@id": "Text"}` instead.
+- The second is the form it takes. For any text, make `rangeIncludes` `{"@id": "http://schema.org/Text"}` instead.
 - `name` and `description` are what lbf says when it is missing or wrong.
 - List each rule you add in `#rules`' `hasPart`; lbf refuses one that is not there.
 
@@ -38,16 +38,16 @@ Most of the file is the same in every profile. To make your own, change:
 Run from this folder:
 
 ```bash
-lbf profiles check profiles/example-profile-with-sample-id/0.2.0
+lbf profiles check profiles/example-profile-with-sample-id/0.2.1
 
-lbf publish data --profile profiles/example-profile-with-sample-id/0.2.0 \
+lbf publish data --profile profiles/example-profile-with-sample-id/0.2.1 \
     --property sample_id=SAM-0001 --dry-run
 ```
 
 Leave `--property` out, or give `sample_id=S1`, to see what lbf says:
 
 ```
-dataset does not meet profile Example profile with sample ID (https://raw.githubusercontent.com/.../0.2.0/ro-crate-metadata.json#profile):
+dataset does not meet profile Example profile with sample ID (https://raw.githubusercontent.com/.../0.2.1/ro-crate-metadata.json#profile):
   missing --property sample_id=...
       Sample ID; On the sample's tube label, e.g. SAM-0001
 ```

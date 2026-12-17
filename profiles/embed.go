@@ -3,7 +3,7 @@ package profiles
 
 import _ "embed"
 
-//go:embed bronze/0.10.0/ro-crate-metadata.json
+//go:embed bronze/0.10.1/ro-crate-metadata.json
 var Bronze []byte
 
 //go:embed contents.schema.json

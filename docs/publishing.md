@@ -7,7 +7,7 @@ logins need the OS credential store, so the static Linux build uses `az` or
 stops with nothing uploaded if not.
 
 Every publish is validated before anything is uploaded. Every dataset must meet
-the bronze profile (`profiles/bronze/0.10.0/ro-crate-metadata.json`, compiled into the binary),
+the bronze profile (`profiles/bronze/0.10.1/ro-crate-metadata.json`, compiled into the binary),
 plus each one given with `--profile`. Derived datasets record what they came from:
 
 ```
@@ -67,7 +67,8 @@ The root's `hasResource` is a `ResourceDescriptor` with the schema role, whose
 | `ItemList` | entities to choose from, by `@id` |
 
 `rangeIncludes` names classes, `PropertyValue`s, lists, or `Text`, `Integer`, `Number`,
-`Boolean`, `URL`, `Date` or `DateTime`. Every profile has the same first rules, which
+`Boolean`, `URL`, `Date` or `DateTime`, each best written in full, as
+`http://schema.org/Text`. Every profile has the same first rules, which
 say that the entity `ro-crate-metadata.json` is `about` is the root's class; without
 them MASP tools cannot find the dataset. A class or property's `name` and
 `description` are what lbf says when a dataset falls short, in terms of the flag
@@ -80,6 +81,22 @@ dataset does not meet profile Plate read (https://example.org/profiles/plate-rea
   missing --property plate_id=...
       Plate barcode; On the side of the plate, e.g. P-0001
 ```
+
+The root also links the profile as written for people, with a `ResourceDescriptor` in
+the specification role, as MASP asks.
+
+### What bronze asks for
+
+Every dataset meets bronze, and lbf writes nearly all of it, so a publisher only has to
+be signed in and give a folder with a file in it. A dataset has:
+
+- one ID (`identifier`), name, description and date published;
+- one licence, with a name and description;
+- one creator, the person who signed in, with a name;
+- at least one file, each with its size;
+- the profiles it was checked against (`conformsTo`), bronze among them, each with a name
+  and version;
+- any property no profile declares, with a name and a value that is text, a number or true/false.
 
 ### Properties
 

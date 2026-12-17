@@ -2,14 +2,14 @@
 
 Two profiles to copy when writing your own: `plate-read`, for a plate as the
 reader exported it, and `plate-summary`, for statistics derived from one by a
-script. `plate-read` 0.5.0 also checks what readings.csv holds. How profiles work is in
+script. `plate-read` 0.5.1 also checks what readings.csv holds. How profiles work is in
 [docs/publishing.md](../../docs/publishing.md#profiles).
 
 ```
 profiles/
-  plate-read/0.3.0/      a bronze dataset: readings.csv and the plate's properties
-  plate-read/0.5.0/      the same, and readings.csv's columns, optional photos and no other file
-  plate-summary/0.2.0/   a derived dataset: summary.csv, its parent and the script
+  plate-read/0.3.1/      a bronze dataset: readings.csv and the plate's properties
+  plate-read/0.5.1/      the same, and readings.csv's columns, optional photos and no other file
+  plate-summary/0.2.1/   a derived dataset: summary.csv, its parent and the script
 example/
   plate1/readings.csv                a plate read
   plate1.properties.json             its properties, as a form would write them
@@ -20,8 +20,8 @@ example/
 ## What a profile checks
 
 A profile is a MASP profile crate, `ro-crate-metadata.json`, whose rules are about the
-dataset's crate. `plate-read` 0.3.0 asks that some file in `hasPart` be `readings.csv`.
-0.5.0 has a class for each kind of file instead, so no other is allowed, and says that
+dataset's crate. `plate-read` 0.3.1 asks that some file in `hasPart` be `readings.csv`.
+0.5.1 has a class for each kind of file instead, so no other is allowed, and says that
 `readings.csv` `conformsTo` `readings.schema.json` beside it: rows with a `well` and an
 `absorbance`. `plate-summary` requires a parent (`isBasedOn`) and a run (`mentions`) one of
 whose `instrument`s is the plate-summary script.
@@ -38,16 +38,16 @@ description when a dataset falls short. A quantity, such as `wavelength_nm`, has
 Run from this folder. Check a profile before anyone publishes against it:
 
 ```bash
-lbf profiles check profiles/plate-read/0.5.0
+lbf profiles check profiles/plate-read/0.5.1
 ```
 
 `--dry-run` checks a dataset and prints its crate without signing in:
 
 ```bash
-lbf publish example/plate1 --profile profiles/plate-read/0.5.0 \
+lbf publish example/plate1 --profile profiles/plate-read/0.5.1 \
     --properties example/plate1.properties.json --dry-run
 
-lbf publish example/plate-summary --profile profiles/plate-summary/0.2.0 \
+lbf publish example/plate-summary --profile profiles/plate-summary/0.2.1 \
     --properties example/summary.properties.json \
     --derived-from <plate1's ID> \
     --instrument name=plate-summary,version=0.1.0,url=https://example.org/plate-summary --dry-run
@@ -56,7 +56,7 @@ lbf publish example/plate-summary --profile profiles/plate-summary/0.2.0 \
 Leave a property out, or give one the profile refuses, to see what lbf says:
 
 ```
-dataset does not meet profile Plate read (https://raw.githubusercontent.com/.../plate-read/0.5.0/ro-crate-metadata.json#profile):
+dataset does not meet profile Plate read (https://raw.githubusercontent.com/.../plate-read/0.5.1/ro-crate-metadata.json#profile):
   --property wavelength_nm: is 90, but must be at least 200
       Wavelength; The wavelength the reader measured at, in nanometres, e.g. 450
   missing --property operator=...

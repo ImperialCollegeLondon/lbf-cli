@@ -444,7 +444,7 @@ func TestProfileChecksDataAndCrate(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"/profiles/bronze/0.10.0", "/profiles/minimal-silver/0.1.0", "/profiles/cell-painting/0.1.0", processRunCrate,
+		"/profiles/bronze/0.10.1", "/profiles/minimal-silver/0.1.0", "/profiles/cell-painting/0.1.0", processRunCrate,
 		`"isBasedOn": {`, `"mentions": {`, `"#source-20260101-x-y-0000"`, `"CreateAction"`, `"plate_id": "P001"`, `"name": "u@example.org"`,
 	} {
 		if !strings.Contains(string(crate), want) {
@@ -1042,7 +1042,7 @@ func TestCrateNamesProfilesByTitleAndVersion(t *testing.T) {
 	}
 	for id, want := range map[string][2]any{
 		processRunCrate:    {"Process Run Crate", "0.6"},
-		bronzeProfileID(t): {"Bronze dataset", "0.10.0"},
+		bronzeProfileID(t): {"Bronze dataset", "0.10.1"},
 		"https://example.org/profiles/untitled/1.2": {"https://example.org/profiles/untitled/1.2", "1.2"},
 	} {
 		if got[id] != want {

@@ -49,8 +49,8 @@ and record a new decision here.
   dataset keeps, or a root's class that a derived dataset's parent also fits.
   `profiles/contents.schema.json` does the same for a file's schema.
 - **A bronze version lbf does not hold ends the profiles built on it.** lbf holds one
-  bronze, and 0.10.0 shares no format with those before it. `profiles/bronze/0.8.0` and
-  `0.9.0` stay in the repository because published crates name their URLs.
+  bronze, and 0.10.0 shares no format with those before it. `profiles/bronze/0.8.0`,
+  `0.9.0` and `0.10.0` stay in the repository because published crates name their URLs.
 - **A property a profile declares is a term of the crate's root.** A profile
   declares a property with a rule on the root's class for a term lbf does not write
   there itself. lbf writes it on
@@ -84,7 +84,8 @@ and record a new decision here.
   a `github.com` page does not allow other origins, and GitHub answers for a folder
   with a page or an error. `#profile` keeps the profile and the file that
   describes it two entities.
-- **A profile crate is RO-Crate 1.2, though a dataset's is 1.3.** Crate-O's library
+- **A profile crate is RO-Crate 1.2, though a dataset's is 1.3.** Its `isProfileOf` is
+  still 1.3, the RO-Crate its datasets follow. Crate-O's library
   holds no 1.3 context, and fails to build a form from a profile that uses it.
 - **What a publisher states is one record: a name, description, parent,
   instruments and properties.** The flags, the `--provenance` file and

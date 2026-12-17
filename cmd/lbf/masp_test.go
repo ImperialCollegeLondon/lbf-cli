@@ -13,7 +13,7 @@ import (
 
 const maspValidator = "@crate-works/ro-crate-masp-validator@0.1.0"
 
-// Each change to a crate breaks, or leaves met, plate-read 0.5.0 or bronze 0.10.0.
+// Each change to a crate breaks, or leaves met, plate-read 0.5.1 or bronze 0.10.1.
 var crateChanges = map[string]func(g map[string]map[string]any, add func(map[string]any)){
 	"as published":    func(map[string]map[string]any, func(map[string]any)) {},
 	"another form":    func(g map[string]map[string]any, _ func(map[string]any)) { g["./"]["plate_id"] = "X" },
@@ -61,7 +61,7 @@ func exampleCrate(t *testing.T) (*profile, []byte) {
 	skeleton := filepath.Join("..", "..", "examples", "profile-skeleton")
 	pub, err := preparePublication(filepath.Join(skeleton, "example", "plate1"),
 		provenanceFlags{properties: filepath.Join(skeleton, "example", "plate1.properties.json")},
-		[]string{filepath.Join(skeleton, "profiles", "plate-read", "0.5.0")}, "")
+		[]string{filepath.Join(skeleton, "profiles", "plate-read", "0.5.1")}, "")
 	must(t, err)
 	raw, err := pub.crate(target{User: "u@example.org"})
 	must(t, err)

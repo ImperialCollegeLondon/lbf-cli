@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-const bronzeForTests = "https://raw.githubusercontent.com/ImperialCollegeLondon/lbf-cli/main/profiles/bronze/0.10.0/ro-crate-metadata.json#profile"
+const bronzeForTests = "https://raw.githubusercontent.com/ImperialCollegeLondon/lbf-cli/main/profiles/bronze/0.10.1/ro-crate-metadata.json#profile"
 
 // A MASP profile crate: the rules every profile needs to find the root, then those given.
 func maspCrate(id, name string, parents []string, rules ...string) string {
@@ -389,7 +389,7 @@ func TestDatasetKeepsEachProfileItMet(t *testing.T) {
 	for _, p := range asList(g["./"]["hasPart"]) {
 		parts = append(parts, refID(p))
 	}
-	want := []string{"run1/readings.csv", "ro-crate-profiles/bronze/0.10.0/ro-crate-metadata.json", "ro-crate-profiles/plate-read/0.1.0/ro-crate-metadata.json"}
+	want := []string{"run1/readings.csv", "ro-crate-profiles/bronze/0.10.1/ro-crate-metadata.json", "ro-crate-profiles/plate-read/0.1.0/ro-crate-metadata.json"}
 	if !slices.Equal(parts, want) {
 		t.Fatalf("hasPart %v", parts)
 	}
@@ -479,7 +479,7 @@ func TestAProfileOnAnotherBronzeSaysWhatToChange(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "silver", "0.1.0")
 	writeFile(t, filepath.Join(dir, crateName), maspCrate("https://example.org/profiles/silver/0.1.0", "S", []string{"https://github.com/ImperialCollegeLondon/lbf-cli/tree/main/profiles/bronze/0.9.0"}))
 	_, err := loadProfile(dir)
-	if err == nil || !strings.Contains(err.Error(), "builds on bronze 0.9.0, but this lbf checks bronze 0.10.0") || !strings.Contains(err.Error(), "whose isProfileOf is "+bronzeProfileID(t)) {
+	if err == nil || !strings.Contains(err.Error(), "builds on bronze 0.9.0, but this lbf checks bronze 0.10.1") || !strings.Contains(err.Error(), "whose isProfileOf is "+bronzeProfileID(t)) {
 		t.Fatalf("got %v", err)
 	}
 }
