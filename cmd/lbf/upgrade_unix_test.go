@@ -43,7 +43,7 @@ func TestUpgradeOnAFullDiskCleansUp(t *testing.T) {
 	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &small); err != nil {
 		t.Skip(err)
 	}
-	_, _, err := upgrade(context.Background(), srv.URL+"/releases", "v0.1.5", exe)
+	_, _, err := upgrade(context.Background(), srv.URL+"/releases", "v0.1.5", exe, downloadRelease)
 	syscall.Setrlimit(syscall.RLIMIT_FSIZE, &lim)
 
 	if err == nil || strings.Contains(err.Error(), "own folder") {

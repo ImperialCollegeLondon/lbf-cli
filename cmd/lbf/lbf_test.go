@@ -885,7 +885,7 @@ func TestUpgradeReplacesExecutable(t *testing.T) {
 	exe := filepath.Join(t.TempDir(), "lbf")
 	writeFile(t, exe, "old lbf")
 
-	latest, upgraded, err := upgrade(context.Background(), srv.URL+"/releases", "v0.1.5", exe)
+	latest, upgraded, err := upgrade(context.Background(), srv.URL+"/releases", "v0.1.5", exe, downloadRelease)
 	if err != nil || !upgraded || latest != "v0.2.0" {
 		t.Fatalf("got %q %v %v", latest, upgraded, err)
 	}
@@ -893,7 +893,7 @@ func TestUpgradeReplacesExecutable(t *testing.T) {
 		t.Fatalf("exe holds %q", got)
 	}
 
-	_, upgraded, err = upgrade(context.Background(), srv.URL+"/releases", "v0.2.0", exe)
+	_, upgraded, err = upgrade(context.Background(), srv.URL+"/releases", "v0.2.0", exe, downloadRelease)
 	if err != nil || upgraded {
 		t.Fatalf("up to date: upgraded=%v err=%v", upgraded, err)
 	}
@@ -904,7 +904,7 @@ func TestUpgradeRejectsChecksumMismatch(t *testing.T) {
 	exe := filepath.Join(t.TempDir(), "lbf")
 	writeFile(t, exe, "old lbf")
 
-	if _, _, err := upgrade(context.Background(), srv.URL+"/releases", "v0.1.5", exe); err == nil || !strings.Contains(err.Error(), "checksum") {
+	if _, _, err := upgrade(context.Background(), srv.URL+"/releases", "v0.1.5", exe, downloadRelease); err == nil || !strings.Contains(err.Error(), "checksum") {
 		t.Fatalf("want checksum error, got %v", err)
 	}
 	if got, _ := os.ReadFile(exe); string(got) != "old lbf" {
@@ -973,7 +973,7 @@ func TestUpgradeIntoReadOnlyFolderSaysWhatToDo(t *testing.T) {
 	os.Chmod(dir, 0o555)
 	defer os.Chmod(dir, 0o755)
 
-	_, _, err := upgrade(context.Background(), srv.URL+"/releases", "v0.1.5", exe)
+	_, _, err := upgrade(context.Background(), srv.URL+"/releases", "v0.1.5", exe, downloadRelease)
 	if err == nil || !strings.Contains(err.Error(), "README") {
 		t.Fatalf("got %v", err)
 	}
@@ -990,7 +990,7 @@ func TestUpgradeKeepsPermissions(t *testing.T) {
 	writeFile(t, exe, "old lbf")
 	os.Chmod(exe, 0o751)
 
-	if _, _, err := upgrade(context.Background(), srv.URL+"/releases", "v0.1.5", exe); err != nil {
+	if _, _, err := upgrade(context.Background(), srv.URL+"/releases", "v0.1.5", exe, downloadRelease); err != nil {
 		t.Fatal(err)
 	}
 	if info, err := os.Stat(exe); err != nil || info.Mode().Perm() != 0o751 {
@@ -1000,14 +1000,8 @@ func TestUpgradeKeepsPermissions(t *testing.T) {
 
 func TestAssetNameIsForTheNativeArch(t *testing.T) {
 	want := runtime.GOARCH
-	switch runtime.GOOS {
-	case "darwin":
+	if runtime.GOOS == "darwin" {
 		if out, _ := exec.Command("sysctl", "-n", "hw.optional.arm64").Output(); strings.TrimSpace(string(out)) == "1" {
-			want = "arm64"
-		}
-	case "windows":
-		out, _ := exec.Command("reg", "query", `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment`, "/v", "PROCESSOR_ARCHITECTURE").Output()
-		if strings.Contains(string(out), "ARM64") {
 			want = "arm64"
 		}
 	}

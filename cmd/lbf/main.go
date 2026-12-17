@@ -212,7 +212,7 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		latest, upgraded, err := upgrade(ctx, releasesURL, version, exe)
+		latest, upgraded, err := upgrade(ctx, releasesURL, version, exe, newRelease)
 		if err != nil {
 			return err
 		}
