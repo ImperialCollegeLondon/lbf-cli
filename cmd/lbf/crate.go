@@ -341,7 +341,7 @@ func (p *profile) crateEntities(uri string) []entity {
 	describe(descriptor, "The rules of "+cmp.Or(r.title, uri), roleSchema, r.file())
 	for _, c := range r.schemas() {
 		describe(descriptor+"-"+fileID(strings.ReplaceAll(c.rel, "/", "-")), "What "+cmp.Or(r.title, uri)+" says a file holds", roleChecks, r.folder()+c.rel)
-		graph = append(graph, entity{"@id": c.url, "@type": "CreativeWork", "name": cmp.Or(c.schema.Title, c.rel),
+		graph = append(graph, entity{"@id": c.url, "@type": []string{"CreativeWork", "Profile"}, "name": cmp.Or(c.schema.Title, c.rel),
 			"encodingFormat": schemaFormat()})
 	}
 	e["hasResource"] = refs(resources)

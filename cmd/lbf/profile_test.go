@@ -374,7 +374,7 @@ func TestDatasetKeepsTheSchemasItsFilesMet(t *testing.T) {
 	if got := g["run1/other.csv"]["conformsTo"]; got != nil {
 		t.Errorf("a file lbf did not check says it conforms to %v", got)
 	}
-	if g[schema] == nil || g[kept]["url"] != schema || len(asList(g[kept]["encodingFormat"])) != 2 || refID(asList(g[kept]["encodingFormat"])[1]) != jsonSchema || g[kept]["conformsTo"] != nil || g[kept]["sha256"] == nil {
+	if !slices.Contains(typesOf(g[schema]), "Profile") || g[kept]["url"] != schema || len(asList(g[kept]["encodingFormat"])) != 2 || refID(asList(g[kept]["encodingFormat"])[1]) != jsonSchema || g[kept]["conformsTo"] != nil || g[kept]["sha256"] == nil {
 		t.Errorf("schema %v, kept as %v", g[schema], g[kept])
 	}
 }
