@@ -20,7 +20,7 @@ $arch = if ($native -eq 'ARM64') { 'arm64' } else { 'amd64' }
 
 if (-not (Test-Path $go)) {
     if (Test-Path $goroot) { throw "$goroot exists but holds no Go; delete it and run this again." }
-    $release = (Invoke-WebRequest 'https://go.dev/dl/?mode=json' -UseBasicParsing).Content | ConvertFrom-Json | Select-Object -First 1
+    $release = ((Invoke-WebRequest 'https://go.dev/dl/?mode=json' -UseBasicParsing).Content | ConvertFrom-Json) | Select-Object -First 1
     $file = $release.files | Where-Object { $_.os -eq 'windows' -and $_.arch -eq $arch -and $_.kind -eq 'archive' } | Select-Object -First 1
     if (-not $file) { throw "go.dev lists no Go for windows-$arch." }
     Write-Host "Downloading $($release.version) for windows-$arch (about 70 MB)..."
