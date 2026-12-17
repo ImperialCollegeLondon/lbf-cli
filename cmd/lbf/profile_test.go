@@ -259,6 +259,14 @@ func TestProfilesCheckWhatFilesHold(t *testing.T) {
 			t.Errorf("%s: got\n%s\nwant\n%s", name, got, c.want)
 		}
 	}
+	byPattern := `, "properties": {"hasPart": {"contains": {"properties": {"text": {"contentMediaType": "text/csv", "contentSchema": {"items": {
+	  "properties": {"well": {"type": "string"}}, "patternProperties": {"_fraction$": {"type": "number", "maximum": 1}}, "additionalProperties": {"type": "integer"}}}}}}}}`
+	if got := crateError(t, map[string]string{"a.csv": "well,DNA_fraction,count\n01,0.5,3\n"}, byPattern); got != "" {
+		t.Errorf("columns named by pattern: %s", got)
+	}
+	if got := crateError(t, map[string]string{"a.csv": "well,DNA_fraction,count\n01,1.5,x\n"}, byPattern); !strings.Contains(got, `DNA_fraction "1.5": is 1.5, but must be at most 1`) || !strings.Contains(got, `count "x": is text, but must be a whole number`) {
+		t.Errorf("columns named by pattern, out of range: %s", got)
+	}
 	if got := crateError(t, map[string]string{"1_cells.csv": "well,od\n" + strings.Repeat("A1,x\n", 50)}, contents); strings.Count(got, "must be a number") != contentProblems || !strings.Contains(got, "stopped reading") {
 		t.Errorf("a file wrong throughout: %s", got)
 	}

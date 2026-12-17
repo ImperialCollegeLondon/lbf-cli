@@ -142,9 +142,9 @@ func (p *profile) tableProblems(name string, in io.Reader, comma rune, table *js
 	columns := map[string]*jsonschema.Schema{}
 	var out []string
 	for _, s := range through(table.Items2020) {
-		for column, schema := range s.Properties {
+		for _, column := range slices.Concat(header, s.Required) {
 			if columns[column] == nil {
-				columns[column] = schema
+				columns[column] = columnSchema(s, column)
 			}
 		}
 		for _, column := range s.Required {
@@ -214,6 +214,20 @@ func readTable(in io.Reader, comma rune) (*csv.Reader, []string, error) {
 		}
 	}
 	return cells, header, nil
+}
+
+// What a row's schema says of a column, by its name, a pattern its name matches, or what it says of any other.
+func columnSchema(row *jsonschema.Schema, column string) *jsonschema.Schema {
+	if s := row.Properties[column]; s != nil {
+		return s
+	}
+	for pattern, s := range row.PatternProperties {
+		if pattern.MatchString(column) {
+			return s
+		}
+	}
+	other, _ := row.AdditionalProperties.(*jsonschema.Schema)
+	return other
 }
 
 // A cell as the first of its column's types it can be.
